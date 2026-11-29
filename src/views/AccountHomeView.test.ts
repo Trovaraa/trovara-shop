@@ -110,6 +110,13 @@ vi.mock('@/lib/shop', () => {
   }
 })
 
+async function mountShop(attachTo?: HTMLElement) {
+  const view = mount(AccountHomeView, { attachTo })
+  await vi.waitFor(() => expect(view.text()).not.toContain('Loading the shop'))
+  await flushPromises()
+  return view
+}
+
 describe('reviewed pilot checkout', () => {
   const accountId = 'account-1'
   const items = [{ productId: 'plantain-1', quantity: 2 }, { productId: 'tomato-1', quantity: 1 }]
@@ -148,10 +155,7 @@ describe('reviewed pilot checkout', () => {
         nextOrderCutoffAt: quote.expiresAt,
       }],
     })
-    const view = mount(AccountHomeView, { attachTo: document.body })
-    await vi.waitFor(() => expect(view.text()).not.toContain('Loading the shop'))
-    await flushPromises()
-    return view
+    return mountShop(document.body)
   }
 
   async function submitDialog(view: ReturnType<typeof mount>) {
@@ -370,8 +374,7 @@ describe('reviewed pilot checkout', () => {
 describe('Shop landing', () => {
   it('lets a guest view the standard basket before adding it and sign in inside Shop', async () => {
     vi.mocked(shopApi.session).mockResolvedValueOnce({ csrfToken: 'test-csrf', account: null })
-    const wrapper = mount(AccountHomeView, { attachTo: document.body })
-    await flushPromises()
+    const wrapper = await mountShop(document.body)
 
     const findButton = (label: string) => wrapper.findAll('button').find((button) => button.text() === label)!
     await findButton('My orders').trigger('click')
@@ -392,8 +395,7 @@ describe('Shop landing', () => {
   it('offers product forecasts and waitlists when the public shop has no saleable products', async () => {
     vi.mocked(shopApi.session).mockResolvedValueOnce({ csrfToken: 'test-csrf', account: null })
     vi.mocked(shopApi.catalog).mockResolvedValueOnce({ farm: { name: 'Trovara Farm' }, deliverySlots: [], products: [] })
-    const wrapper = mount(AccountHomeView)
-    await flushPromises()
+    const wrapper = await mountShop()
 
     expect(wrapper.text()).toContain('No products are on sale right now')
     expect(wrapper.text()).not.toContain('View the Family Basket')
@@ -402,8 +404,7 @@ describe('Shop landing', () => {
   })
 
   it('makes a legacy account zero balance and missing welcome award explicit', async () => {
-    const wrapper = mount(AccountHomeView)
-    await flushPromises()
+    const wrapper = await mountShop()
 
     const creditsTab = wrapper
       .findAll('button')
@@ -423,8 +424,7 @@ describe('Shop landing', () => {
   })
 
   it('builds a configurable Family Basket and labels sourced food clearly', async () => {
-    const wrapper = mount(AccountHomeView)
-    await flushPromises()
+    const wrapper = await mountShop()
 
     expect(wrapper.text()).toContain('Family Basket')
     expect(wrapper.text()).toContain('Trovara grown · Traceable')
@@ -453,8 +453,7 @@ describe('Shop landing', () => {
       },
     })
 
-    const wrapper = mount(AccountHomeView)
-    await flushPromises()
+    const wrapper = await mountShop()
 
     expect(wrapper.text()).toContain('3 items')
     expect(wrapper.text()).toContain('3 × kg')
@@ -466,8 +465,7 @@ describe('Shop landing', () => {
   })
 
   it('links the shop account through Telegram or the live WhatsApp bot', async () => {
-    const wrapper = mount(AccountHomeView)
-    await flushPromises()
+    const wrapper = await mountShop()
 
     const connectTab = wrapper
       .findAll('button')
@@ -532,8 +530,7 @@ describe('delivery windows and Family Basket checkout', () => {
   it('shows the earliest scheduled window to guests and omits closed dates', async () => {
     vi.mocked(shopApi.catalog).mockResolvedValueOnce(await scheduledCatalog())
     vi.mocked(shopApi.session).mockResolvedValueOnce({ csrfToken: 'test-csrf', account: null })
-    const wrapper = mount(AccountHomeView)
-    await flushPromises()
+    const wrapper = await mountShop()
 
     expect(wrapper.get('section').text()).toContain('Next scheduled delivery')
     expect(wrapper.get('section').text()).toMatch(/16 May 2099.*07:00–08:30 WAT/)
@@ -545,8 +542,7 @@ describe('delivery windows and Family Basket checkout', () => {
 
   it('uses the same scheduled default at checkout and submits the Family Basket intent', async () => {
     vi.mocked(shopApi.catalog).mockResolvedValueOnce(await scheduledCatalog())
-    const wrapper = mount(AccountHomeView)
-    await flushPromises()
+    const wrapper = await mountShop()
 
     await button(wrapper, 'Build my Family Basket').trigger('click')
     await button(wrapper, 'Continue to checkout').trigger('click')
@@ -566,8 +562,7 @@ describe('delivery windows and Family Basket checkout', () => {
   })
 
   it('keeps legacy checkout usable without advertising a guessed delivery date', async () => {
-    const wrapper = mount(AccountHomeView)
-    await flushPromises()
+    const wrapper = await mountShop()
     expect(wrapper.text()).not.toContain('Next scheduled delivery')
     await button(wrapper, 'Build my Family Basket').trigger('click')
     await button(wrapper, 'Continue to checkout').trigger('click')
@@ -584,8 +579,7 @@ describe('delivery windows and Family Basket checkout', () => {
         updatedAt: '2026-08-21T12:00:00.000Z',
       },
     })
-    const wrapper = mount(AccountHomeView)
-    await flushPromises()
+    const wrapper = await mountShop()
 
     expect(wrapper.text()).toContain('1 items')
     expect(button(wrapper, 'Continue to checkout').element.disabled).toBe(true)
@@ -608,8 +602,7 @@ describe('delivery windows and Family Basket checkout', () => {
     vi.mocked(shopApi.placeOrder).mockRejectedValueOnce(new ShopApiError(
       'Family Basket contents changed.', 409, false, false, 'family_basket_changed',
     ))
-    const wrapper = mount(AccountHomeView)
-    await flushPromises()
+    const wrapper = await mountShop()
     await button(wrapper, 'Build my Family Basket').trigger('click')
     await button(wrapper, 'Continue to checkout').trigger('click')
     await submitCheckout(wrapper)
@@ -633,8 +626,7 @@ describe('delivery windows and Family Basket checkout', () => {
       familyBasketAvailable: false,
       products: catalog.products.slice(0, 1),
     })
-    const wrapper = mount(AccountHomeView)
-    await flushPromises()
+    const wrapper = await mountShop()
 
     expect(wrapper.find('#family-basket').exists()).toBe(false)
     expect(wrapper.text()).toContain('Browse available products')
@@ -663,9 +655,7 @@ describe('guest basket handoff', () => {
 
   async function openGuestShop() {
     vi.mocked(shopApi.session).mockResolvedValueOnce({ csrfToken: 'test-csrf', account: null })
-    const view = mount(AccountHomeView)
-    await flushPromises()
-    return view
+    return mountShop()
   }
 
   async function signIn(view: ReturnType<typeof mount>) {
@@ -673,7 +663,7 @@ describe('guest basket handoff', () => {
     await view.get('input[type="email"]').setValue(account.email)
     await view.get('input[type="password"]').setValue('synthetic-password')
     await view.get('#shop-account form').trigger('submit')
-    await flushPromises()
+    await vi.waitFor(() => expect(button(view, 'Sign out').element.disabled).toBe(false))
   }
 
   beforeEach(() => {
@@ -797,8 +787,7 @@ describe('guest basket handoff', () => {
   it('clears an expired account’s basket and orders before guest edits', async () => {
     vi.mocked(shopApi.basket).mockResolvedValueOnce({ basket: savedBasket })
     vi.mocked(shopApi.orders).mockRejectedValueOnce(new Error('Account refresh unavailable'))
-    const view = mount(AccountHomeView)
-    await flushPromises()
+    const view = await mountShop()
     expect(view.get('aside').text()).toContain('4 items')
 
     vi.mocked(shopApi.session).mockResolvedValueOnce({ csrfToken: 'test-csrf', account: null })
@@ -812,8 +801,7 @@ describe('guest basket handoff', () => {
   })
 
   it('confirms an accepted order even if reloading My orders fails', async () => {
-    const view = mount(AccountHomeView)
-    await flushPromises()
+    const view = await mountShop()
     await button(view, 'Build my Family Basket').trigger('click')
     await button(view, 'Continue to checkout').trigger('click')
     await view.get('textarea').setValue('Synthetic delivery address')
