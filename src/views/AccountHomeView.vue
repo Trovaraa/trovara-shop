@@ -26,6 +26,7 @@ import { readGuestBasket, removeGuestBasket, sameBasket, saveGuestBasket, type B
 import { SHOP_STAGING } from '@/lib/shop-environment'
 import { buildWhatsAppLink, buildWhatsAppShareLink } from '@/lib/whatsapp'
 import { TELEGRAM_ORDER_URL } from '@/lib/telegram'
+import CheckoutHarvest from '@/components/CheckoutHarvest.vue'
 import ShopHeroArt from '@/components/ShopHeroArt.vue'
 import { FARM_PRODUCTS_URL, productImage } from '@/lib/farm'
 import { applyShopIndexing } from '@/lib/indexing'
@@ -54,6 +55,8 @@ const checkoutRecoveryMessage = ref('')
 const pendingPaymentLink = ref('')
 const pendingOrderReference = ref('')
 const checkoutDialog = ref<HTMLFormElement | null>(null)
+const harvestCrops = ref<string[] | null>(null)
+const paymentHandoff = new AbortController()
 let checkoutTrigger: HTMLElement | null = null
 const refreshingCatalog = ref(false)
 const activeTab = ref<Tab>('shop')
@@ -75,6 +78,9 @@ const linkCode = ref('')
 const linkExpiry = ref('')
 const showLinkForm = ref(false)
 const cart = reactive<Record<string, number>>({})
+const cartButton = ref<HTMLButtonElement | null>(null)
+const cartDrawer = ref<HTMLDialogElement | null>(null)
+const cartOpen = ref(false)
 const familyBasketActive = ref(false)
 const guestBasket = ref(readGuestBasket())
 const savedAccountBasket = ref<ShopDraftBasket | null>(null)
@@ -114,6 +120,7 @@ const cartLines = computed(() =>
     .map((product) => ({ product, quantity: cart[product.id] ?? 0 })),
 )
 const cartCount = computed(() => cartLines.value.reduce((sum, line) => sum + line.quantity, 0))
+const cartCountLabel = computed(() => `${cartCount.value} ${cartCount.value === 1 ? 'item' : 'items'}`)
 const cartTotalKobo = computed(() =>
   cartLines.value.reduce((sum, line) => sum + line.product.priceKobo * line.quantity, 0),
 )
@@ -127,6 +134,9 @@ const familyBasketNeedsReview = computed(() =>
     !familyBasketProducts.value.length ||
     familyBasketProducts.value.some((product) => (cart[product.id] ?? 0) < product.familyBasketQuantity)
   ),
+)
+const cartNeedsReview = computed(() =>
+  basketNeedsChoice.value || basketSyncError.value || basketAvailabilityNotice.value || familyBasketNeedsReview.value,
 )
 const familyBasketPriceKobo = computed(() =>
   familyBasketProducts.value.reduce(
@@ -321,6 +331,29 @@ function setQuantity(productId: string, quantity: number) {
   scheduleBasketSync()
 }
 
+function setCartQuantity(productId: string, quantity: number) {
+  setQuantity(productId, quantity)
+  if (!cart[productId]) void nextTick(() => document.getElementById('shop-cart-title')?.focus())
+}
+
+function openCart() {
+  if (!cartDrawer.value || cartDrawer.value.open || showCheckout.value) return
+  cartDrawer.value.showModal()
+  cartOpen.value = true
+  void nextTick(() => document.getElementById('shop-cart-title')?.focus())
+}
+
+function closeCart(restoreFocus = true) {
+  cartDrawer.value?.close()
+  cartOpen.value = false
+  if (restoreFocus) cartButton.value?.focus({ preventScroll: true })
+}
+
+function checkoutFromCart() {
+  closeCart(false)
+  beginCheckout(cartButton.value)
+}
+
 function buildFamilyBasket() {
   if (!familyBasketProducts.value.length || basketNeedsChoice.value) return
   familyBasketActive.value = true
@@ -328,7 +361,6 @@ function buildFamilyBasket() {
     cart[product.id] = Math.max(cart[product.id] ?? 0, product.familyBasketQuantity)
   }
   scheduleBasketSync()
-  document.getElementById('shop-products')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
 
 function keepIndividualProducts() {
@@ -415,6 +447,7 @@ async function refreshCatalog() {
     if (familyBasketNeedsReview.value && showCheckout.value) {
       showCheckout.value = false
       activeTab.value = 'shop'
+      openCart()
       await nextTick()
       document.getElementById('family-basket-review')?.focus()
     }
@@ -613,6 +646,7 @@ function resetAccountState() {
   checkoutForm.deliverySlotId = ''
   checkoutForm.deliveryDate = ''
   showCheckout.value = false
+  closeCart(false)
   editCheckout()
   checkoutAttemptStorageSlot.value = ''
   pendingCheckoutKey.value = ''
@@ -630,20 +664,23 @@ function resetAccountState() {
   activeTab.value = 'shop'
 }
 
-function beginCheckout() {
+function beginCheckout(returnFocus?: HTMLElement | null) {
   clearMessages()
   if (!cartCount.value || familyBasketNeedsReview.value || basketNeedsChoice.value || checkoutNeedsRecovery.value) return
   if (!account.value) {
     authMode.value = 'login'
     authError.value = 'Create an account or sign in before checkout so your order can be tracked.'
     authNotice.value = ''
-    scrollToAccount()
+    void nextTick(() => {
+      document.getElementById('shop-account-heading')?.focus({ preventScroll: true })
+      scrollToAccount()
+    })
     return
   }
   checkoutForm.phone = checkoutForm.phone || account.value.phone || ''
   editCheckout()
   prepareDeliverySelection()
-  openCheckout()
+  openCheckout(returnFocus)
 }
 
 function reorder(order: ShopOrder) {
@@ -682,7 +719,8 @@ function reviewRecurring(plan: ShopRecurringOrder) {
   prepareDeliverySelection(plan.deliverySlotId ?? '')
   scheduleBasketSync()
   activeTab.value = 'shop'
-  if (!familyBasketNeedsReview.value) openCheckout()
+  if (familyBasketNeedsReview.value) openCart()
+  else openCheckout()
 }
 
 async function stopRecurring(plan: ShopRecurringOrder) {
@@ -709,8 +747,8 @@ function backToDeliveryDetails() {
   void nextTick(() => checkoutDialog.value?.querySelector('textarea')?.focus())
 }
 
-function openCheckout() {
-  checkoutTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : null
+function openCheckout(returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null) {
+  checkoutTrigger = returnFocus
   showCheckout.value = true
   void nextTick(() => document.getElementById('checkout-review-title')?.focus())
 }
@@ -991,6 +1029,31 @@ async function checkPendingCheckout() {
   }
 }
 
+async function openPaystack(url: string, items: ShopCheckoutOrderInput['items']) {
+  const { signal } = paymentHandoff
+  if (signal.aborted) return
+  if (document.visibilityState !== 'hidden' && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+    harvestCrops.value = items.slice(0, 3).map(({ productId }) =>
+      products.value.find((product) => product.id === productId)?.name ?? '',
+    )
+    try {
+      // Payment must still open if CSS animation events are unavailable.
+      await new Promise<void>((resolve) => {
+        const timer = window.setTimeout(finish, 720)
+        function finish() {
+          window.clearTimeout(timer)
+          signal.removeEventListener('abort', finish)
+          resolve()
+        }
+        signal.addEventListener('abort', finish, { once: true })
+      })
+    } finally {
+      harvestCrops.value = null
+    }
+  }
+  if (!signal.aborted) window.location.assign(url)
+}
+
 async function handlePilotOrder(
   result: ShopCheckoutOrder,
   key: string,
@@ -1019,7 +1082,7 @@ async function handlePilotOrder(
   if (result.paymentState === 'ready' && url && isAllowedPaystackCheckoutUrl(url)) {
     pendingPaymentLink.value = url
     checkoutRecoveryMessage.value = `Order ${result.reference} is ready for payment.`
-    if (openPayment) window.location.assign(url)
+    if (openPayment && details) await openPaystack(url, details.items)
   } else {
     checkoutRecoveryMessage.value = `Order ${result.reference} was received. Check again to continue payment.`
   }
@@ -1036,8 +1099,14 @@ async function placeLegacyOrder() {
     const result = await shopApi.placeOrder(details)
     completeBasketAfterOrder(details)
     await showRecordedOrder(result)
-    if (result.payment?.authorizationUrl && isAllowedPaystackCheckoutUrl(result.payment.authorizationUrl)) {
-      window.location.assign(result.payment.authorizationUrl)
+    const payment = result.payment
+    if (
+      result.orderId && result.reference &&
+      (result.paymentState === undefined || result.paymentState === 'ready') &&
+      payment && Number.isSafeInteger(payment.amountKobo) && payment.amountKobo > 0 &&
+      isAllowedPaystackCheckoutUrl(payment.authorizationUrl)
+    ) {
+      await openPaystack(payment.authorizationUrl, details.items)
     }
   } catch (err) {
     showCheckoutProblem(err)
@@ -1154,6 +1223,7 @@ watch(deliveryTimeZone, (timeZone) => {
 })
 
 onUnmounted(() => {
+  paymentHandoff.abort()
   stopLinkPoll()
   stopBasketSync()
   if (deliveryClockTimer) clearInterval(deliveryClockTimer)
@@ -1213,6 +1283,7 @@ const tabClass = (on: boolean) =>
 
 <template>
   <div>
+    <CheckoutHarvest :crops="harvestCrops" />
     <section class="mb-8 grid items-center gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(240px,420px)]">
       <div>
         <h1 class="text-3xl font-black text-os-fg sm:text-5xl">Trovara Shop</h1>
@@ -1343,14 +1414,14 @@ const tabClass = (on: boolean) =>
               ? hasLinkedChannels
                 ? 'Connect chat · Linked'
                 : 'Connect chat'
-              : `Shop${cartCount ? ` (${cartCount})` : ''}`
+              : 'Shop'
         }}
       </button>
     </div>
 
     <div v-if="loading" class="grid min-h-64 place-items-center text-slate-500" role="status">Loading the shop…</div>
 
-    <div v-else-if="activeTab === 'shop'" class="grid gap-8" :class="products.length ? 'lg:grid-cols-[minmax(0,1fr)_23rem]' : 'grid-cols-1'">
+    <div v-else-if="activeTab === 'shop'">
       <section id="shop-products">
         <div class="mb-6">
           <h2 id="shop-products-heading" class="text-2xl font-black text-os-fg" tabindex="-1">{{ products.length ? 'Shop products' : 'Harvest catalogue' }}</h2>
@@ -1379,7 +1450,7 @@ const tabClass = (on: boolean) =>
             </div>
           </div>
         </article>
-        <div v-if="products.length" class="grid gap-5 sm:grid-cols-2">
+        <div v-if="products.length" class="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
           <article v-for="product in products" :key="product.id" class="overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/80">
             <div class="relative h-44 bg-slate-950">
               <img v-if="productImage(product.name)" :src="productImage(product.name)!" :alt="product.name" class="h-full w-full object-cover" />
@@ -1397,19 +1468,17 @@ const tabClass = (on: boolean) =>
                 </div>
                 <p class="shrink-0 font-black text-farm-green">{{ formatShopPrice(product.priceKobo, product.currency) }}</p>
               </div>
-              <div class="mt-5 flex flex-wrap items-center justify-between gap-3">
-                <div class="inline-flex items-center rounded-xl border border-slate-700">
-                  <button
-                    type="button"
-                    class="h-11 w-11 text-xl disabled:opacity-40"
-                    :aria-label="`Remove one ${product.name}`"
-                    :disabled="basketNeedsChoice || (cart[product.id] ?? 0) <= minimumQuantity(product.id)"
-                    @click="setQuantity(product.id, (cart[product.id] ?? 0) - 1)"
-                  >−</button>
-                  <span class="min-w-9 text-center font-black">{{ cart[product.id] ?? 0 }}</span>
-                  <button type="button" class="h-11 w-11 text-xl disabled:opacity-40" :aria-label="`Add one ${product.name}`" :disabled="basketNeedsChoice" @click="setQuantity(product.id, (cart[product.id] ?? 0) + 1)">+</button>
-                </div>
-                <button type="button" class="rounded-xl bg-farm-green px-4 py-3 text-sm font-bold text-white disabled:opacity-50" :disabled="basketNeedsChoice" @click="setQuantity(product.id, Math.max(1, cart[product.id] ?? 0))">Add to basket</button>
+              <div class="mt-5 flex flex-wrap items-center gap-x-3 gap-y-2">
+                <button
+                  type="button"
+                  class="min-h-11 rounded-xl bg-farm-green px-4 py-2 text-sm font-bold text-white hover:bg-farm-green-dark disabled:opacity-50"
+                  :aria-label="`Add to cart: ${product.name}`"
+                  :disabled="basketNeedsChoice || (cart[product.id] ?? 0) >= 100"
+                  @click="setQuantity(product.id, (cart[product.id] ?? 0) + 1)"
+                >Add to cart</button>
+                <span v-if="cart[product.id]" class="text-sm font-semibold text-farm-green">
+                  {{ cart[product.id] }} {{ product.unit }} in cart
+                </span>
               </div>
               <p v-if="familyBasketActive && product.familyBasketQuantity > 0" class="mt-3 text-xs font-semibold text-farm-green">
                 {{ product.familyBasketQuantity }} {{ product.unit }} included in your Family Basket and cannot be removed.
@@ -1425,82 +1494,6 @@ const tabClass = (on: boolean) =>
           <a :href="FARM_PRODUCTS_URL" class="mt-6 inline-flex rounded-xl bg-farm-green px-6 py-3 text-sm font-bold text-white">View products & waitlists</a>
         </div>
       </section>
-
-      <aside v-if="products.length || basketAvailabilityNotice || basketNeedsChoice" :class="cardClass" class="h-fit lg:sticky lg:top-6">
-        <div class="flex items-center justify-between">
-          <h2 class="text-xl font-black text-os-fg">Your basket</h2>
-          <span class="rounded-full bg-slate-800 px-3 py-1 text-xs font-black text-farm-green">{{ cartCount }} items</span>
-        </div>
-        <div v-if="cartLines.length" class="mt-5 divide-y divide-slate-800">
-          <div v-for="line in cartLines" :key="line.product.id" class="flex justify-between gap-4 py-4 text-sm">
-            <div>
-              <p class="font-bold text-os-fg">{{ line.product.name }}</p>
-              <p class="text-slate-500">{{ line.quantity }} × {{ line.product.unit }}</p>
-              <p class="mt-1 text-[11px] font-bold uppercase tracking-wide text-farm-green">
-                {{ line.product.provenance === 'trovara_sourced' ? 'Trovara Sourced' : 'Traceable' }}
-              </p>
-              <p v-if="familyBasketActive && line.product.familyBasketQuantity > 0" class="mt-1 text-[11px] text-slate-500">
-                Standard Family Basket item
-              </p>
-            </div>
-            <p class="font-bold">{{ formatShopPrice(line.product.priceKobo * line.quantity, line.product.currency) }}</p>
-          </div>
-        </div>
-        <p v-else class="mt-5 rounded-2xl bg-slate-950 p-5 text-sm leading-6 text-slate-500">
-          Add a product to start your basket.
-        </p>
-        <div class="mt-5 flex justify-between border-t border-slate-800 pt-5">
-          <span class="font-bold">Estimated total</span>
-          <strong class="text-xl text-farm-green">{{ formatShopPrice(cartTotalKobo) }}</strong>
-        </div>
-        <p v-if="account && cartLines.length && !basketNeedsChoice && !basketSyncError" class="mt-3 text-xs leading-5 text-slate-500">
-          {{ SHOP_STAGING ? 'Your linked staging Telegram bot can use the basket saved to your account.' : 'Your linked WhatsApp or Telegram bot can use the basket saved to your account.' }}
-        </p>
-        <p v-if="basketAvailabilityNotice" role="status" class="mt-3 text-sm leading-5 text-slate-400">
-          Some items from your basket are currently unavailable. Review the items shown before checkout.
-        </p>
-        <div v-if="basketNeedsChoice || basketSyncError" class="mt-4 rounded-xl border border-slate-700 p-4 text-sm leading-6">
-          <p v-if="restoringBasket" role="status">Checking your saved basket…</p>
-          <template v-else-if="savedAccountBasket">
-            <p>You have a different basket saved to your account ({{ savedAccountBasket.items.reduce((total, item) => total + item.quantity, 0) }} items). Choose which basket to continue with.</p>
-            <div class="mt-2 flex flex-wrap gap-x-4">
-              <button type="button" class="min-h-11 font-bold text-farm-green underline disabled:opacity-50" :disabled="!cartCount" @click="useGuestBasket">Use this device’s basket</button>
-              <button type="button" class="min-h-11 font-bold text-farm-green underline" @click="useSavedAccountBasket">Use saved account basket</button>
-            </div>
-          </template>
-          <template v-else-if="basketRestoreError">
-            <p role="alert">We couldn’t check your saved account basket.</p>
-            <button type="button" class="min-h-11 font-bold text-farm-green underline" @click="restoreAccountBasket">Try again</button>
-          </template>
-          <template v-else-if="guestBasketNeedsReview">
-            <button type="button" class="min-h-11 font-bold text-farm-green underline" @click="useGuestBasket">
-              {{ cartCount ? 'Keep available items' : 'Start a new basket' }}
-            </button>
-          </template>
-          <template v-else>
-            <p role="alert">We couldn’t save your basket to your account.</p>
-            <button type="button" class="min-h-11 font-bold text-farm-green underline" :disabled="familyBasketNeedsReview" @click="syncBasket">Retry saving basket</button>
-          </template>
-        </div>
-        <div v-if="familyBasketNeedsReview && !basketNeedsChoice" id="family-basket-review" tabindex="-1" class="mt-5 rounded-xl border border-farm-gold/35 bg-farm-gold/10 p-4 text-sm leading-6 text-os-fg">
-          <template v-if="familyBasketProducts.length">
-            <p>The standard Family Basket contents have changed. Check the new quantities before checkout.</p>
-            <button type="button" class="mt-2 min-h-11 font-bold text-farm-green underline" @click="buildFamilyBasket">Update Family Basket</button>
-          </template>
-          <template v-else>
-            <p>The Family Basket is temporarily unavailable. You can keep the individual products still available in your basket.</p>
-            <button type="button" class="mt-2 min-h-11 font-bold text-farm-green underline" @click="keepIndividualProducts">Keep individual products</button>
-          </template>
-        </div>
-        <button type="button" class="mt-5 w-full rounded-xl bg-farm-green py-3 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-50" :disabled="!cartCount || familyBasketNeedsReview || basketNeedsChoice || checkoutNeedsRecovery" @click="beginCheckout">Continue to checkout</button>
-        <div v-if="!SHOP_STAGING" class="mt-5 border-t border-slate-800 pt-5">
-          <p class="text-xs font-bold uppercase tracking-wider text-slate-500">Or continue with a chat assistant</p>
-          <div class="mt-3 grid gap-2" :class="TELEGRAM_ORDER_URL ? 'grid-cols-2' : 'grid-cols-1'">
-            <a :href="buildWhatsAppLink(products.length ? 'Hi Trovara Farm, I would like help with products currently in the farm shop.' : 'Hi Trovara Farm, I would like waitlist updates and to prepare a shop account before harvest checkout opens.')" target="_blank" rel="noopener" class="rounded-xl bg-[#25D366] px-3 py-3 text-center text-xs font-bold text-white">WhatsApp</a>
-            <a v-if="TELEGRAM_ORDER_URL" :href="TELEGRAM_ORDER_URL" target="_blank" rel="noopener" class="rounded-xl bg-[#229ED9] px-3 py-3 text-center text-xs font-bold text-white">Telegram</a>
-          </div>
-        </div>
-      </aside>
     </div>
 
     <section v-else-if="activeTab === 'credits'" class="mx-auto max-w-4xl">
@@ -1846,6 +1839,142 @@ const tabClass = (on: boolean) =>
       </template>
     </section>
 
+    <button
+      v-if="!loading && (products.length || cartNeedsReview)"
+      ref="cartButton"
+      type="button"
+      class="fixed right-[max(1rem,env(safe-area-inset-right))] bottom-[max(1rem,env(safe-area-inset-bottom))] z-40 inline-flex min-h-12 items-center gap-2 rounded-full border border-farm-green bg-farm-green-dark px-4 py-2 text-sm font-bold text-white shadow-xl hover:bg-farm-green focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-farm-green"
+      aria-controls="shop-cart"
+      aria-haspopup="dialog"
+      :aria-expanded="cartOpen"
+      :aria-label="`${cartNeedsReview ? 'Review cart' : 'Cart'}, ${cartCountLabel}`"
+      @click="openCart"
+    >
+      <svg class="size-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M2 3h3l2.4 12h12l2-8H6" />
+        <circle cx="9" cy="20" r="1" />
+        <circle cx="18" cy="20" r="1" />
+      </svg>
+      <span>{{ cartNeedsReview ? 'Review cart' : 'Cart' }}</span>
+      <span class="min-w-6 rounded-full bg-black/25 px-1.5 py-0.5 text-center tabular-nums" aria-hidden="true">{{ cartCount }}</span>
+    </button>
+    <p v-if="!cartOpen" class="sr-only" role="status">Cart: {{ cartCountLabel }}</p>
+
+    <dialog
+      id="shop-cart"
+      ref="cartDrawer"
+      aria-labelledby="shop-cart-title"
+      class="fixed inset-y-0 right-0 left-auto m-0 h-dvh max-h-none w-full max-w-md overflow-hidden border-l border-slate-800 bg-slate-900 text-os-fg shadow-2xl backdrop:bg-black/60"
+      @cancel.prevent="closeCart()"
+      @click.self="closeCart()"
+    >
+      <div v-if="cartOpen" class="flex h-full min-h-0 flex-col">
+        <header class="flex shrink-0 items-center justify-between gap-4 border-b border-slate-800 px-5 py-4">
+          <div>
+            <h2 id="shop-cart-title" tabindex="-1" class="text-xl font-black">Your cart</h2>
+            <p class="mt-1 text-sm text-slate-400" role="status">{{ cartCountLabel }}</p>
+          </div>
+          <button type="button" class="grid size-11 place-items-center rounded-xl border border-slate-700 text-xl hover:bg-slate-800" aria-label="Close cart" @click="closeCart()">×</button>
+        </header>
+        <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-3">
+          <ul v-if="cartLines.length" aria-label="Cart items" class="divide-y divide-slate-800">
+            <li v-for="line in cartLines" :key="line.product.id" class="py-4 text-sm">
+              <div class="flex items-start justify-between gap-3">
+                <div>
+                  <h3 class="font-bold">{{ line.product.name }}</h3>
+                  <p class="mt-1 text-slate-400">{{ formatShopPrice(line.product.priceKobo, line.product.currency) }} per {{ line.product.unit }}</p>
+                </div>
+                <p class="shrink-0 font-bold">{{ formatShopPrice(line.product.priceKobo * line.quantity, line.product.currency) }}</p>
+              </div>
+              <div class="mt-3 flex flex-wrap items-center justify-between gap-2">
+                <div class="inline-flex items-center rounded-xl border border-slate-700">
+                  <button
+                    type="button"
+                    class="size-11 text-xl hover:bg-slate-800 disabled:opacity-40"
+                    :aria-label="`Decrease ${line.product.name} quantity`"
+                    :disabled="basketNeedsChoice || line.quantity <= minimumQuantity(line.product.id)"
+                    @click="setCartQuantity(line.product.id, line.quantity - 1)"
+                  >−</button>
+                  <span class="min-w-20 px-1 text-center font-semibold tabular-nums">{{ line.quantity }} {{ line.product.unit }}</span>
+                  <button
+                    type="button"
+                    class="size-11 text-xl hover:bg-slate-800 disabled:opacity-40"
+                    :aria-label="`Increase ${line.product.name} quantity`"
+                    :disabled="basketNeedsChoice || line.quantity >= 100"
+                    @click="setCartQuantity(line.product.id, line.quantity + 1)"
+                  >+</button>
+                </div>
+                <span v-if="minimumQuantity(line.product.id)" class="text-xs text-slate-400">Standard Family Basket item</span>
+                <button
+                  v-else
+                  type="button"
+                  class="min-h-11 px-2 text-sm font-semibold text-slate-400 underline hover:text-os-fg disabled:opacity-40"
+                  :aria-label="`Remove ${line.product.name} from cart`"
+                  :disabled="basketNeedsChoice"
+                  @click="setCartQuantity(line.product.id, 0)"
+                >Remove</button>
+              </div>
+            </li>
+          </ul>
+          <p v-else class="my-4 rounded-2xl bg-slate-950 p-5 text-sm leading-6 text-slate-400">Your cart is empty.</p>
+          <p v-if="account && hasLinkedChannels && cartLines.length && !basketNeedsChoice && !basketSyncError" class="mt-3 text-xs leading-5 text-slate-500">
+            {{ SHOP_STAGING ? 'Your linked staging Telegram bot can use the basket saved to your account.' : 'Your linked WhatsApp or Telegram bot can use the basket saved to your account.' }}
+          </p>
+          <p v-if="basketAvailabilityNotice" role="status" class="mt-3 text-sm leading-5 text-slate-400">
+            Some items from your basket are currently unavailable. Review the items shown before checkout.
+          </p>
+          <div v-if="basketNeedsChoice || basketSyncError" class="mt-4 rounded-xl border border-slate-700 p-4 text-sm leading-6">
+            <p v-if="restoringBasket" role="status">Checking your saved basket…</p>
+            <template v-else-if="savedAccountBasket">
+              <p>You have a different basket saved to your account ({{ savedAccountBasket.items.reduce((total, item) => total + item.quantity, 0) }} items). Choose which basket to continue with.</p>
+              <div class="mt-2 flex flex-wrap gap-x-4">
+                <button type="button" class="min-h-11 font-bold text-farm-green underline disabled:opacity-50" :disabled="!cartCount" @click="useGuestBasket">Use this device’s basket</button>
+                <button type="button" class="min-h-11 font-bold text-farm-green underline" @click="useSavedAccountBasket">Use saved account basket</button>
+              </div>
+            </template>
+            <template v-else-if="basketRestoreError">
+              <p role="alert">We couldn’t check your saved account basket.</p>
+              <button type="button" class="min-h-11 font-bold text-farm-green underline" @click="restoreAccountBasket">Try again</button>
+            </template>
+            <template v-else-if="guestBasketNeedsReview">
+              <button type="button" class="min-h-11 font-bold text-farm-green underline" @click="useGuestBasket">
+                {{ cartCount ? 'Keep available items' : 'Start a new basket' }}
+              </button>
+            </template>
+            <template v-else>
+              <p role="alert">We couldn’t save your basket to your account.</p>
+              <button type="button" class="min-h-11 font-bold text-farm-green underline" :disabled="familyBasketNeedsReview" @click="syncBasket">Retry saving basket</button>
+            </template>
+          </div>
+          <div v-if="familyBasketNeedsReview && !basketNeedsChoice" id="family-basket-review" tabindex="-1" class="mt-5 rounded-xl border border-farm-gold/35 bg-farm-gold/10 p-4 text-sm leading-6">
+            <template v-if="familyBasketProducts.length">
+              <p>The standard Family Basket contents have changed. Check the new quantities before checkout.</p>
+              <button type="button" class="mt-2 min-h-11 font-bold text-farm-green underline" @click="buildFamilyBasket">Update Family Basket</button>
+            </template>
+            <template v-else>
+              <p>The Family Basket is temporarily unavailable. You can keep the individual products still available in your basket.</p>
+              <button type="button" class="mt-2 min-h-11 font-bold text-farm-green underline" @click="keepIndividualProducts">Keep individual products</button>
+            </template>
+          </div>
+          <div v-if="!SHOP_STAGING" class="mt-5 border-t border-slate-800 pt-4 pb-2">
+            <p class="text-xs font-bold text-slate-400">Or continue with a chat assistant</p>
+            <div class="mt-2 grid gap-2" :class="TELEGRAM_ORDER_URL ? 'grid-cols-2' : 'grid-cols-1'">
+              <a :href="buildWhatsAppLink(products.length ? 'Hi Trovara Farm, I would like help with products currently in the farm shop.' : 'Hi Trovara Farm, I would like waitlist updates and to prepare a shop account before harvest checkout opens.')" target="_blank" rel="noopener" class="rounded-xl bg-[#25D366] px-3 py-3 text-center text-xs font-bold text-white">WhatsApp</a>
+              <a v-if="TELEGRAM_ORDER_URL" :href="TELEGRAM_ORDER_URL" target="_blank" rel="noopener" class="rounded-xl bg-[#229ED9] px-3 py-3 text-center text-xs font-bold text-white">Telegram</a>
+            </div>
+          </div>
+        </div>
+        <footer class="shrink-0 border-t border-slate-800 px-5 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+          <div class="flex items-baseline justify-between gap-4">
+            <span class="font-bold">Subtotal</span>
+            <strong class="text-xl text-farm-green">{{ cartTotalKobo > 0 ? formatCheckoutMoney(cartTotalKobo) : formatShopPrice(cartTotalKobo) }}</strong>
+          </div>
+          <p v-if="cartCount" class="mt-1 text-xs text-slate-400">Delivery calculated at checkout.</p>
+          <button type="button" class="mt-4 min-h-11 w-full rounded-xl bg-farm-green px-4 text-sm font-bold text-white hover:bg-farm-green-dark disabled:cursor-not-allowed disabled:opacity-50" :disabled="!cartCount || familyBasketNeedsReview || basketNeedsChoice || checkoutNeedsRecovery" @click="checkoutFromCart">Continue to checkout</button>
+        </footer>
+      </div>
+    </dialog>
+
     <div v-if="showCheckout" role="dialog" aria-modal="true" aria-labelledby="checkout-review-title" class="fixed inset-0 z-80 grid place-items-center overflow-y-auto bg-black/70 p-4" @click.self="closeCheckout" @keydown="checkoutKeydown">
       <form ref="checkoutDialog" class="my-auto max-h-[calc(100dvh-2rem)] w-full max-w-lg overflow-y-auto rounded-2xl border border-slate-800 bg-slate-900 p-5 shadow-2xl sm:p-8" @submit.prevent="submitCheckout">
         <div class="flex items-start justify-between gap-4">
@@ -1955,3 +2084,9 @@ const tabClass = (on: boolean) =>
     </div>
   </div>
 </template>
+
+<style scoped>
+:global(html:has(#shop-cart[open])) {
+  overflow: hidden;
+}
+</style>
