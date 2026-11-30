@@ -133,6 +133,64 @@ async function startCheckout(view: ReturnType<typeof mount>) {
 }
 
 describe('Shop cart', () => {
+  it('removes a Family Basket and clears its guest draft so it stays removed after reload', async () => {
+    localStorage.clear()
+    vi.mocked(shopApi.session).mockResolvedValueOnce({ csrfToken: 'guest-csrf', account: null })
+    const view = await mountShop(document.body)
+    try {
+      await view.findAll('button').find((button) => button.text() === 'Build my Family Basket')!.trigger('click')
+      expect(readGuestBasket()?.familyBasketActive).toBe(true)
+      const cart = await openCart(view)
+      await cart.findAll('button').find((button) => button.text() === 'Remove Family Basket')!.trigger('click')
+      expect(cart.text()).toContain('Your cart is empty.')
+      expect(cart.findAll('button').find((button) => button.text() === 'Continue to checkout')?.attributes()).toHaveProperty('disabled')
+      expect(document.activeElement).toBe(cart.get('#shop-cart-title').element)
+      expect(readGuestBasket()).toBeNull()
+    } finally {
+      view.unmount()
+    }
+  })
+
+  it('keeps independently selected quantities of the same product and saves them as an ordinary cart', async () => {
+    vi.mocked(shopApi.saveBasket).mockClear()
+    const view = await mountShop(document.body)
+    try {
+      await view.get('[aria-label="Add to cart: Plantain"]').trigger('click')
+      await view.findAll('button').find((button) => button.text() === 'Build my Family Basket')!.trigger('click')
+      const cart = await openCart(view)
+      await cart.get('[aria-label="Increase Plantain quantity"]').trigger('click')
+      await cart.findAll('button').find((button) => button.text() === 'Remove Family Basket')!.trigger('click')
+      expect(cart.get('[aria-label="Cart items"]').text()).toContain('2 kg')
+      expect(cart.get('[aria-label="Cart items"]').text()).not.toContain('Tomatoes')
+      expect(cart.find('[aria-label="Remove Plantain from cart"]').exists()).toBe(true)
+      await vi.waitFor(() => expect(shopApi.saveBasket).toHaveBeenLastCalledWith({
+        items: [{ productId: 'plantain-1', quantity: 2 }],
+        familyBasketActive: false,
+      }))
+    } finally {
+      view.unmount()
+    }
+  })
+
+  it('removes the known Family Basket quantities from an older saved cart and keeps extras', async () => {
+    vi.mocked(shopApi.basket).mockResolvedValueOnce({
+      basket: {
+        items: [{ productId: 'plantain-1', quantity: 3 }, { productId: 'tomato-1', quantity: 1 }],
+        familyBasketActive: true,
+        updatedAt: '2026-11-30T12:00:00Z',
+      },
+    })
+    const view = await mountShop(document.body)
+    try {
+      const cart = await openCart(view)
+      await cart.findAll('button').find((button) => button.text() === 'Remove Family Basket')!.trigger('click')
+      expect(cart.get('[aria-label="Cart items"]').text()).toContain('1 kg')
+      expect(cart.get('[aria-label="Cart items"]').text()).not.toContain('Tomatoes')
+    } finally {
+      view.unmount()
+    }
+  })
+
   it('increments each add, supports quantity changes and restores focus when closed', async () => {
     const view = await mountShop(document.body)
     try {

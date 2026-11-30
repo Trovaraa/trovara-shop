@@ -82,6 +82,7 @@ const cartButton = ref<HTMLButtonElement | null>(null)
 const cartDrawer = ref<HTMLDialogElement | null>(null)
 const cartOpen = ref(false)
 const familyBasketActive = ref(false)
+let familyBasketIncluded = new Map<string, number>()
 const guestBasket = ref(readGuestBasket())
 const savedAccountBasket = ref<ShopDraftBasket | null>(null)
 const restoringBasket = ref(false)
@@ -317,6 +318,7 @@ function hydrateBasket(basket: BasketDraft) {
     if (activeIds.has(item.productId)) cart[item.productId] = item.quantity
   }
   familyBasketActive.value = basket.familyBasketActive && basket.items.length > 0
+  familyBasketIncluded = familyBasketActive.value ? includedQuantities() : new Map()
   basketAvailabilityNotice.value = basket.items.some((item) => !activeIds.has(item.productId))
 }
 
@@ -328,6 +330,8 @@ function minimumQuantity(productId: string) {
 function setQuantity(productId: string, quantity: number) {
   if (basketNeedsChoice.value) return
   cart[productId] = Math.max(minimumQuantity(productId), Math.min(100, quantity))
+  const included = familyBasketIncluded.get(productId)
+  if (included !== undefined) familyBasketIncluded.set(productId, Math.min(included, cart[productId]))
   scheduleBasketSync()
 }
 
@@ -358,13 +362,35 @@ function buildFamilyBasket() {
   if (!familyBasketProducts.value.length || basketNeedsChoice.value) return
   familyBasketActive.value = true
   for (const product of familyBasketProducts.value) {
-    cart[product.id] = Math.max(cart[product.id] ?? 0, product.familyBasketQuantity)
+    const selected = cart[product.id] ?? 0
+    const added = Math.max(0, product.familyBasketQuantity - selected)
+    cart[product.id] = selected + added
+    if (added) familyBasketIncluded.set(product.id, (familyBasketIncluded.get(product.id) ?? 0) + added)
   }
   scheduleBasketSync()
 }
 
+function includedQuantities() {
+  // Saved carts store combined quantities, so the catalogue is the fallback for restored baskets.
+  return new Map(products.value.flatMap((product) => {
+    const included = Math.min(cart[product.id] ?? 0, product.familyBasketQuantity)
+    return included > 0 ? [[product.id, included] as const] : []
+  }))
+}
+
+function removeFamilyBasket() {
+  if (!familyBasketActive.value || basketNeedsChoice.value) return
+  for (const [productId, included] of familyBasketIncluded) {
+    cart[productId] = Math.max(0, (cart[productId] ?? 0) - included)
+  }
+  editCheckout()
+  keepIndividualProducts()
+  void nextTick(() => document.getElementById('shop-cart-title')?.focus())
+}
+
 function keepIndividualProducts() {
   if (basketNeedsChoice.value) return
+  familyBasketIncluded.clear()
   familyBasketActive.value = false
   checkoutForm.recurringOrderId = ''
   checkoutForm.recurrenceFrequency = ''
@@ -373,6 +399,7 @@ function keepIndividualProducts() {
 
 function clearBasket(sync = true) {
   for (const key of Object.keys(cart)) delete cart[key]
+  familyBasketIncluded.clear()
   familyBasketActive.value = false
   checkoutForm.recurringOrderId = ''
   checkoutForm.recurrenceFrequency = ''
@@ -712,6 +739,7 @@ function reviewRecurring(plan: ShopRecurringOrder) {
     }
   }
   familyBasketActive.value = plan.familyBasketActive === true
+  familyBasketIncluded = familyBasketActive.value ? includedQuantities() : new Map()
   checkoutForm.address = plan.address
   checkoutForm.phone = plan.phone || account.value?.phone || ''
   checkoutForm.recurrenceFrequency = plan.frequency
@@ -1877,6 +1905,15 @@ const tabClass = (on: boolean) =>
           <button type="button" class="grid size-11 place-items-center rounded-xl border border-slate-700 text-xl hover:bg-slate-800" aria-label="Close cart" @click="closeCart()">×</button>
         </header>
         <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-3">
+          <div v-if="familyBasketActive" class="mb-1 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-slate-800 pb-2">
+            <p class="text-sm font-bold">Family Basket</p>
+            <button
+              type="button"
+              class="min-h-11 px-1 text-sm font-semibold text-slate-400 underline hover:text-os-fg disabled:opacity-40"
+              :disabled="basketNeedsChoice"
+              @click="removeFamilyBasket"
+            >Remove Family Basket</button>
+          </div>
           <ul v-if="cartLines.length" aria-label="Cart items" class="divide-y divide-slate-800">
             <li v-for="line in cartLines" :key="line.product.id" class="py-4 text-sm">
               <div class="flex items-start justify-between gap-3">
