@@ -1,6 +1,6 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { shopApi, ShopApiError, isAllowedPaystackCheckoutUrl, type ShopCheckoutQuote, type ShopOrder } from '@/lib/shop'
+import { shopApi, ShopApiError, isAllowedPaystackCheckoutUrl, type ShopCheckoutQuote, type ShopDeliveryArea, type ShopOrder } from '@/lib/shop'
 import { readGuestBasket } from '@/lib/guest-basket'
 import { checkoutAttemptSlot, readCheckoutAttempt, readCheckoutOrder } from '@/lib/checkout-attempt'
 import AccountHomeView from './AccountHomeView.vue'
@@ -143,12 +143,12 @@ describe('reviewed pilot checkout', () => {
   const button = (view: ReturnType<typeof mount>, label: string) =>
     view.findAll('button').find((candidate) => candidate.text() === label)!
 
-  async function openPilot() {
+  async function openPilot(areas: ShopDeliveryArea[] = [{ id: quote.deliveryAreaId, label: quote.deliveryAreaLabel }]) {
     const catalog = await shopApi.catalog()
     vi.mocked(shopApi.catalog).mockResolvedValueOnce({
       ...catalog,
       deliveryTimeZone: 'Africa/Lagos',
-      checkoutPilot: { enabled: true, areas: [{ id: quote.deliveryAreaId, label: quote.deliveryAreaLabel }] },
+      checkoutPilot: { enabled: true, areas },
       deliverySlots: [{
         ...catalog.deliverySlots[0],
         nextDeliveryDate: quote.deliveryDate,
@@ -182,6 +182,38 @@ describe('reviewed pilot checkout', () => {
   afterEach(() => {
     localStorage.clear()
     window.history.replaceState({}, '', '/')
+  })
+
+  it('shows the location, state and estimated fee while using the final quote for checkout', async () => {
+    const view = await openPilot([
+      { id: 'legacy-area', label: 'Legacy delivery area' },
+      { id: 'yaba', label: 'Yaba', state: 'Lagos', location: 'Yaba', estimatedDeliveryFeeKobo: 0 },
+      { id: quote.deliveryAreaId, label: 'Ikeja', state: 'Lagos', location: 'Ikeja', estimatedDeliveryFeeKobo: 95_025 },
+    ])
+    await button(view, 'Build my Family Basket').trigger('click')
+    await button(view, 'Continue to checkout').trigger('click')
+    await view.get('textarea').setValue('Synthetic household delivery address')
+
+    const areas = view.get('fieldset select')
+    expect(areas.findAll('option').map((option) => option.text())).toEqual([
+      'Choose your delivery area', 'Legacy delivery area', 'Yaba, Lagos', 'Ikeja, Lagos',
+    ])
+    const dialog = view.get('[role="dialog"]')
+    await areas.setValue('legacy-area')
+    expect(dialog.text()).not.toContain('Estimated delivery fee')
+    await areas.setValue('yaba')
+    expect(dialog.get('[role="status"]').text()).toBe('Estimated delivery fee ₦0.00')
+    await areas.setValue(quote.deliveryAreaId)
+    expect(dialog.get('[role="status"]').text()).toBe('Estimated delivery fee ₦950.25')
+    expect(shopApi.quoteCheckout).not.toHaveBeenCalled()
+
+    await submitDialog(view)
+    expect(shopApi.quoteCheckout).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ deliveryAreaId: quote.deliveryAreaId }))
+    expect(dialog.text()).toContain('Delivery fee₦1,000.25')
+    expect(dialog.text()).toContain('Total to pay₦7,800.25')
+    expect(dialog.text()).not.toContain('Estimated delivery fee')
+    expect(shopApi.placeOrder).not.toHaveBeenCalled()
+    view.unmount()
   })
 
   it('shows exact fee and total before placing anything, then requires a new acceptance if the fee changes', async () => {

@@ -148,6 +148,11 @@ const checkoutWindowMissing = computed(() =>
   Boolean((checkoutPilot.value?.enabled || (deliveryTimeZone.value && deliverySlots.value.length)) && !checkoutDeliverySlot.value),
 )
 const checkoutAreaMissing = computed(() => checkoutPilot.value?.enabled && !checkoutPilot.value.areas.length)
+const deliveryFeeEstimateKobo = computed(() => {
+  const area = checkoutPilot.value?.areas.find((candidate) => candidate.id === checkoutForm.deliveryAreaId)
+  const estimate = area?.estimatedDeliveryFeeKobo
+  return typeof estimate === 'number' && Number.isSafeInteger(estimate) && estimate >= 0 ? estimate : null
+})
 const nextScheduledDelivery = computed(() => scheduledDeliverySlots.value[0])
 const hasPendingCheckout = computed(() => Boolean(pendingCheckoutKey.value || pendingOrderId.value))
 const checkoutNeedsRecovery = computed(() =>
@@ -1876,13 +1881,22 @@ const tabClass = (on: boolean) =>
         <fieldset v-else :disabled="busy || loading || refreshingCatalog">
         <label class="mt-6 block text-sm font-bold text-os-fg">Delivery address<textarea v-model="checkoutForm.address" autocomplete="street-address" required minlength="5" maxlength="500" rows="4" :class="fieldClass" class="py-3" /></label>
         <label class="mt-4 block text-sm font-bold text-os-fg">Delivery phone <span class="font-normal text-slate-500">(optional)</span><input v-model="checkoutForm.phone" autocomplete="tel" type="tel" minlength="7" maxlength="30" :class="fieldClass" /></label>
-        <label v-if="checkoutPilot?.enabled" class="mt-4 block text-sm font-bold text-os-fg">
-          Delivery area
-          <select v-model="checkoutForm.deliveryAreaId" required :class="fieldClass">
-            <option value="" disabled>Choose your delivery area</option>
-            <option v-for="area in checkoutPilot.areas" :key="area.id" :value="area.id">{{ area.label }}</option>
-          </select>
-        </label>
+        <div v-if="checkoutPilot?.enabled" class="mt-4">
+          <label class="block text-sm font-bold text-os-fg">
+            Delivery area
+            <select v-model="checkoutForm.deliveryAreaId" required :class="fieldClass">
+              <option value="" disabled>Choose your delivery area</option>
+              <option v-for="area in checkoutPilot.areas" :key="area.id" :value="area.id">
+                {{ area.location && area.state ? `${area.location}, ${area.state}` : area.label }}
+              </option>
+            </select>
+          </label>
+          <div role="status">
+            <p v-if="deliveryFeeEstimateKobo !== null" class="mt-2 text-sm text-slate-400">
+              Estimated delivery fee <strong class="text-os-fg">{{ formatCheckoutMoney(deliveryFeeEstimateKobo) }}</strong>
+            </p>
+          </div>
+        </div>
         <div v-if="checkoutDeliverySlots.length" class="mt-4 grid gap-4 sm:grid-cols-2">
           <label class="block text-sm font-bold text-os-fg">
             Delivery window

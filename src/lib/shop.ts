@@ -37,12 +37,20 @@ export type ShopDeliverySlot = {
   sortOrder?: number
 }
 
+export type ShopDeliveryArea = {
+  id: string
+  label: string
+  state?: string | null
+  location?: string | null
+  estimatedDeliveryFeeKobo?: number
+}
+
 export type ShopCatalog = {
   products: ShopProduct[]
   deliverySlots: ShopDeliverySlot[]
   deliveryTimeZone?: 'Africa/Lagos'
   familyBasketAvailable?: boolean
-  checkoutPilot?: { enabled: boolean; areas: { id: string; label: string }[] }
+  checkoutPilot?: { enabled: boolean; areas: ShopDeliveryArea[] }
   farm: { name: string }
 }
 
