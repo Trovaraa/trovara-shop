@@ -62,7 +62,7 @@ async function confirmDelivery() {
       </dl>
     </div>
     <div v-else>
-      <h4 :id="headingId" class="font-black text-os-fg">Have these items been delivered?</h4>
+      <h4 :id="headingId" class="font-black text-os-fg">Have these items arrived?</h4>
       <p :id="`${headingId}-help`" class="mt-1 text-sm text-slate-400">Select Yes once the whole order has arrived.</p>
       <button
         type="button"

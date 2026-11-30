@@ -647,7 +647,7 @@ describe('Order delivery confirmation', () => {
     vi.mocked(shopApi.confirmDelivery).mockRejectedValueOnce(new Error('Connection lost. Try again.'))
       .mockResolvedValueOnce({ deliveryVerification: { dispatch: null, customer } })
     const view = await openOrders([dispatched], document.body)
-    expect(view.get('h4').text()).toBe('Have these items been delivered?')
+    expect(view.get('h4').text()).toBe('Have these items arrived?')
     expect(view.find('article input[type="number"]').exists()).toBe(false)
     const confirm = view.get('article section button')
     expect(confirm.text()).toBe('Yes')
