@@ -23,7 +23,8 @@ import {
 } from '@/lib/checkout-attempt'
 import { bookableDeliverySlots, formatDeliveryDate, formatDeliveryHours } from '@/lib/shop-delivery'
 import { readGuestBasket, removeGuestBasket, sameBasket, saveGuestBasket, type BasketDraft } from '@/lib/guest-basket'
-import { buildWhatsAppLink } from '@/lib/whatsapp'
+import { SHOP_STAGING } from '@/lib/shop-environment'
+import { buildWhatsAppLink, buildWhatsAppShareLink } from '@/lib/whatsapp'
 import { TELEGRAM_ORDER_URL } from '@/lib/telegram'
 import ShopHeroArt from '@/components/ShopHeroArt.vue'
 import { FARM_PRODUCTS_URL, productImage } from '@/lib/farm'
@@ -1087,6 +1088,9 @@ function startLinkPoll() {
 async function checkLinkStatus() {
   clearMessages()
   busy.value = true
+  const linkPendingMessage = SHOP_STAGING
+    ? 'Send the link command to your staging Telegram bot, then check again.'
+    : 'Not linked yet. Send the link message in Telegram or WhatsApp, then check again.'
   try {
     const before = channels.value.length
     await refreshChannels()
@@ -1103,10 +1107,10 @@ async function checkLinkStatus() {
               : 'Your chat channel is linked.'
         stopLinkPoll()
       } else {
-        notice.value = 'Not linked yet. Send the link message in Telegram or WhatsApp, then check again.'
+        notice.value = linkPendingMessage
       }
     } else {
-      notice.value = 'Not linked yet. Send the link message in Telegram or WhatsApp, then check again.'
+      notice.value = linkPendingMessage
     }
   } catch (err) {
     error.value = err instanceof Error ? err.message : 'Unable to check link status.'
@@ -1445,7 +1449,7 @@ const tabClass = (on: boolean) =>
           <strong class="text-xl text-farm-green">{{ formatShopPrice(cartTotalKobo) }}</strong>
         </div>
         <p v-if="account && cartLines.length && !basketNeedsChoice && !basketSyncError" class="mt-3 text-xs leading-5 text-slate-500">
-          Your linked WhatsApp or Telegram bot can use the basket saved to your account.
+          {{ SHOP_STAGING ? 'Your linked staging Telegram bot can use the basket saved to your account.' : 'Your linked WhatsApp or Telegram bot can use the basket saved to your account.' }}
         </p>
         <p v-if="basketAvailabilityNotice" role="status" class="mt-3 text-sm leading-5 text-slate-400">
           Some items from your basket are currently unavailable. Review the items shown before checkout.
@@ -1484,7 +1488,7 @@ const tabClass = (on: boolean) =>
           </template>
         </div>
         <button type="button" class="mt-5 w-full rounded-xl bg-farm-green py-3 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-50" :disabled="!cartCount || familyBasketNeedsReview || basketNeedsChoice || checkoutNeedsRecovery" @click="beginCheckout">Continue to checkout</button>
-        <div class="mt-5 border-t border-slate-800 pt-5">
+        <div v-if="!SHOP_STAGING" class="mt-5 border-t border-slate-800 pt-5">
           <p class="text-xs font-bold uppercase tracking-wider text-slate-500">Or continue with a chat assistant</p>
           <div class="mt-3 grid gap-2" :class="TELEGRAM_ORDER_URL ? 'grid-cols-2' : 'grid-cols-1'">
             <a :href="buildWhatsAppLink(products.length ? 'Hi Trovara Farm, I would like help with products currently in the farm shop.' : 'Hi Trovara Farm, I would like waitlist updates and to prepare a shop account before harvest checkout opens.')" target="_blank" rel="noopener" class="rounded-xl bg-[#25D366] px-3 py-3 text-center text-xs font-bold text-white">WhatsApp</a>
@@ -1551,7 +1555,7 @@ const tabClass = (on: boolean) =>
             </div>
             <div class="mt-4 flex flex-wrap gap-3">
               <button type="button" class="min-h-11 rounded-xl bg-farm-green px-5 text-sm font-bold text-white" @click="copyReferralLink">Copy referral link</button>
-              <a :href="`https://wa.me/?text=${encodeURIComponent(`Complete Trovara Farm's food survey with my link: ${credits.referralUrl}`)}`" target="_blank" rel="noopener" class="inline-flex min-h-11 items-center rounded-xl border border-slate-700 px-5 text-sm font-bold text-os-fg">Share on WhatsApp</a>
+              <a v-if="!SHOP_STAGING" :href="buildWhatsAppShareLink(`Complete Trovara Farm's food survey with my link: ${credits.referralUrl}`)" target="_blank" rel="noopener" class="inline-flex min-h-11 items-center rounded-xl border border-slate-700 px-5 text-sm font-bold text-os-fg">Share on WhatsApp</a>
             </div>
           </article>
         </div>
@@ -1716,7 +1720,10 @@ const tabClass = (on: boolean) =>
     </section>
 
     <section v-else class="mx-auto max-w-3xl">
-      <h2 class="text-2xl font-black text-os-fg">
+      <h2 v-if="SHOP_STAGING" class="text-2xl font-black text-os-fg">
+        {{ telegramLinked ? 'Staging Telegram linked' : 'Connect staging Telegram' }}
+      </h2>
+      <h2 v-else class="text-2xl font-black text-os-fg">
         {{ telegramLinked && whatsappLinked
           ? 'Telegram and WhatsApp linked'
           : telegramLinked
@@ -1726,7 +1733,8 @@ const tabClass = (on: boolean) =>
               : 'Connect Telegram or WhatsApp' }}
       </h2>
       <p class="mt-3 leading-7 text-slate-400">
-        Website orders only appear in chat after you link. Create a code, open the Trovara customer bot on Telegram or WhatsApp, and send
+        <template v-if="SHOP_STAGING">Open a private chat with your dedicated staging Telegram bot. Then create a code and send</template>
+        <template v-else>Website orders only appear in chat after you link. Create a code, open the Trovara customer bot on Telegram or WhatsApp, and send</template>
         <code class="rounded-sm bg-slate-800 px-1.5 py-0.5 text-sm font-semibold text-os-fg">link YOURCODE</code>.
       </p>
       <div v-if="account" :class="cardClass" class="mt-6">
@@ -1743,7 +1751,9 @@ const tabClass = (on: boolean) =>
             {{ busy ? 'Creating…' : 'Create a secure link code' }}
           </button>
           <div v-else class="rounded-2xl bg-slate-950 p-6">
-            <p class="text-xs font-bold uppercase tracking-wider text-slate-500">Send this exact message to the Trovara customer bot</p>
+            <p class="text-xs font-bold uppercase tracking-wider text-slate-500">
+              {{ SHOP_STAGING ? 'Send this exact message to your staging Telegram bot' : 'Send this exact message to the Trovara customer bot' }}
+            </p>
             <div class="mt-3 flex flex-wrap items-center justify-between gap-4">
               <code class="text-xl font-black text-farm-gold">link {{ linkCode }}</code>
               <button type="button" class="rounded-xl bg-slate-800 px-4 py-2 text-sm font-bold" @click="copyLinkCommand">Copy</button>
@@ -1751,7 +1761,7 @@ const tabClass = (on: boolean) =>
             <p class="mt-3 text-xs text-slate-500">Expires {{ new Date(linkExpiry).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) }} and works once.</p>
             <div class="mt-5 flex flex-wrap gap-3">
               <a v-if="TELEGRAM_ORDER_URL" :href="TELEGRAM_ORDER_URL" target="_blank" rel="noopener" class="rounded-xl bg-[#229ED9] px-4 py-3 text-sm font-bold text-white">Open Telegram</a>
-              <a :href="buildWhatsAppLink(`link ${linkCode}`)" target="_blank" rel="noopener" class="rounded-xl bg-[#25D366] px-4 py-3 text-sm font-bold text-white">Open WhatsApp</a>
+              <a v-if="!SHOP_STAGING" :href="buildWhatsAppLink(`link ${linkCode}`)" target="_blank" rel="noopener" class="rounded-xl bg-[#25D366] px-4 py-3 text-sm font-bold text-white">Open WhatsApp</a>
               <button type="button" class="rounded-xl bg-slate-800 px-4 py-3 text-sm font-bold" :disabled="busy" @click="checkLinkStatus">
                 {{ busy ? 'Checking…' : "I've sent it. Check status" }}
               </button>

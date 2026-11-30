@@ -492,6 +492,38 @@ describe('Shop landing', () => {
 
     wrapper.unmount()
   })
+
+  it('keeps staging chat linking manual and hides live links across Shop', async () => {
+    vi.stubEnv('VITE_SHOP_STAGING', 'true')
+    vi.stubEnv('VITE_TELEGRAM_CUSTOMER_BOT', 'ProductionBotExample')
+    vi.resetModules()
+    const StageHomeView = (await import('./AccountHomeView.vue')).default
+    const wrapper = mount(StageHomeView)
+    const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined)
+    const button = (label: string) => wrapper.findAll('button')
+      .find((candidate) => candidate.text().startsWith(label))!
+    const expectNoChatLinks = () => expect(wrapper.findAll('a[href^="https://wa.me/"], a[href^="https://t.me/"]')).toHaveLength(0)
+    try {
+      await vi.waitFor(() => expect(wrapper.text()).toContain('Shop products'))
+      expectNoChatLinks()
+      await button('Trovara Credits').trigger('click')
+      expectNoChatLinks()
+      await button('Connect chat').trigger('click')
+      expect(wrapper.text()).toContain('Connect staging Telegram')
+      expect(wrapper.text()).toContain('private chat with your dedicated staging Telegram bot')
+      await button('Create a secure link code').trigger('click')
+      await flushPromises()
+      expect(wrapper.text()).toContain('link ABC123')
+      expectNoChatLinks()
+      await button('Copy').trigger('click')
+      expect(copy).toHaveBeenCalledExactlyOnceWith('link ABC123')
+    } finally {
+      copy.mockRestore()
+      wrapper.unmount()
+      vi.unstubAllEnvs()
+      vi.resetModules()
+    }
+  })
 })
 
 describe('delivery windows and Family Basket checkout', () => {
