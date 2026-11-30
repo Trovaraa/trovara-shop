@@ -75,6 +75,7 @@ vi.mock('@/lib/shop', () => {
         ],
       }),
       orders: vi.fn().mockResolvedValue({ orders: [] }),
+      confirmDeliveryReceipt: vi.fn(),
       login: vi.fn(),
       logout: vi.fn().mockResolvedValue({}),
       placeOrder: vi.fn().mockResolvedValue({ reference: 'TEST-ORDER' }),
@@ -468,7 +469,10 @@ describe('reviewed pilot checkout', () => {
       expect(harvest?.querySelectorAll('.plant')).toHaveLength(2)
       expect(harvest?.querySelector('img')?.getAttribute('src')).toContain('trovara-fresh-plantain.jpg')
       expect(assign).not.toHaveBeenCalled()
-      await vi.advanceTimersByTimeAsync(720)
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(document.querySelector('.harvest-backdrop')).not.toBeNull()
+      expect(assign).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1000)
       expect(assign).toHaveBeenCalledExactlyOnceWith(hosted)
       expect(document.querySelector('.harvest-backdrop')).toBeNull()
       expect(shopApi.placeOrder).toHaveBeenCalledTimes(1)
@@ -595,6 +599,91 @@ describe('reviewed pilot checkout', () => {
     await vi.waitFor(() => expect(view.text()).toContain('Order PILOT-ORDER has been received'))
     expect(shopApi.resumeCheckout).toHaveBeenCalledExactlyOnceWith({ orderId: order.id })
     expect(shopApi.placeOrder).not.toHaveBeenCalled()
+    view.unmount()
+  })
+})
+
+describe('Order receipt confirmation', () => {
+  const dispatched: ShopOrder = {
+    id: 'delivery-order',
+    reference: 'DELIVERY-ORDER',
+    status: 'dispatched',
+    paymentStatus: 'paid',
+    totalAmount: 7_800,
+    currency: 'NGN',
+    source: 'web',
+    createdAt: '2099-05-12T09:00:00Z',
+    lotCode: null,
+    traceabilityUrl: null,
+    deliveryDate: null,
+    deliverySlotId: null,
+    deliveryLabel: null,
+    deliveryStartTime: null,
+    deliveryEndTime: null,
+    deliveryVerification: { dispatch: null, customer: null },
+    items: [
+      { orderItemId: 'line-1', productId: 'plantain-1', productName: 'Plantain', quantity: 2, unit: 'kg', provenance: 'trovara_grown' },
+      { orderItemId: 'line-2', productId: 'tomato-1', productName: 'Tomatoes', quantity: 1, unit: 'kg', provenance: 'trovara_sourced' },
+    ],
+  }
+
+  async function openOrders(orders: ShopOrder[], attachTo?: HTMLElement) {
+    vi.mocked(shopApi.orders).mockResolvedValueOnce({ orders })
+    const view = await mountShop(attachTo)
+    await view.findAll('button').find((button) => button.text().startsWith('My orders'))!.trigger('click')
+    return view
+  }
+
+  beforeEach(() => vi.mocked(shopApi.confirmDeliveryReceipt).mockReset())
+
+  it('saves independently reported quantities and shows the recorded receipt on the order', async () => {
+    const customer = {
+      recordedAt: '2099-05-12T12:00:00.000Z',
+      items: [
+        { orderItemId: 'line-1', quantity: 0 },
+        { orderItemId: 'line-2', quantity: 2 },
+      ],
+    }
+    vi.mocked(shopApi.confirmDeliveryReceipt).mockRejectedValueOnce(new Error('Connection lost. Try again.'))
+      .mockResolvedValueOnce({ deliveryVerification: { dispatch: null, customer } })
+    const view = await openOrders([dispatched], document.body)
+    const confirm = view.findAll('button').find((button) => button.text() === 'Confirm receipt')!
+    await confirm.trigger('click')
+    expect(document.activeElement).toBe(view.get('form h4').element)
+    const fields = view.findAll<HTMLInputElement>('form input[type="number"]')
+    expect(fields.map((input) => input.element.value)).toEqual(['2', '1'])
+    await fields[0].setValue('0')
+    await fields[1].setValue('2')
+    await view.get('form').trigger('submit')
+    await flushPromises()
+    expect(view.get('[role="alert"]').text()).toBe('Connection lost. Try again.')
+    expect(fields.map((input) => input.element.value)).toEqual(['0', '2'])
+
+    await view.get('form').trigger('submit')
+    await flushPromises()
+    expect(shopApi.confirmDeliveryReceipt).toHaveBeenLastCalledWith(dispatched.id, customer.items)
+    expect(shopApi.confirmDeliveryReceipt).toHaveBeenCalledTimes(2)
+    expect(view.get('h3').text()).toBe('dispatched')
+    expect(view.get('time').attributes('datetime')).toBe(customer.recordedAt)
+    expect(view.text()).toContain('0 kg received')
+    expect(view.text()).toContain('2 kg received')
+    expect(document.activeElement).toBe(view.get('h4').element)
+    expect(view.text()).not.toContain('Save receipt')
+    expect(view.text()).not.toContain('Confirm receipt')
+    view.unmount()
+  })
+
+  it('offers receipt only for eligible orders with tracked lines', async () => {
+    const view = await openOrders([
+      { ...dispatched, id: 'pending', status: 'pending' },
+      { ...dispatched, id: 'old-api', deliveryVerification: undefined },
+      { ...dispatched, id: 'no-line-id', items: [{ ...dispatched.items[0], orderItemId: undefined }] },
+      { ...dispatched, id: 'delivered', status: 'delivered' },
+    ])
+    const receipts = view.findAll('button').filter((button) => button.text() === 'Confirm receipt')
+    expect(receipts).toHaveLength(1)
+    expect(receipts[0].element.closest('article')?.querySelector('h3')?.textContent).toBe('delivered')
+    expect(shopApi.confirmDeliveryReceipt).not.toHaveBeenCalled()
     view.unmount()
   })
 })

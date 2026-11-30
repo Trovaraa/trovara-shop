@@ -10,6 +10,7 @@ import {
   type ShopCheckoutOrder,
   type ShopCheckoutOrderInput,
   type ShopCheckoutQuote,
+  type ShopDeliveryQuantity,
   type ShopOrder,
   type ShopProduct,
   type ShopCredits,
@@ -27,6 +28,7 @@ import { SHOP_STAGING } from '@/lib/shop-environment'
 import { buildWhatsAppLink, buildWhatsAppShareLink } from '@/lib/whatsapp'
 import { TELEGRAM_ORDER_URL } from '@/lib/telegram'
 import CheckoutHarvest from '@/components/CheckoutHarvest.vue'
+import OrderDeliveryReceipt from '@/components/OrderDeliveryReceipt.vue'
 import ShopHeroArt from '@/components/ShopHeroArt.vue'
 import { FARM_PRODUCTS_URL, productImage } from '@/lib/farm'
 import { applyShopIndexing } from '@/lib/indexing'
@@ -728,6 +730,14 @@ function reorder(order: ShopOrder) {
   beginCheckout()
 }
 
+async function saveDeliveryReceipt(id: string, items: ShopDeliveryQuantity[]) {
+  const currentAccount = account.value
+  if (!currentAccount) throw new Error('Sign in to confirm your delivery.')
+  const { deliveryVerification } = await shopApi.confirmDeliveryReceipt(id, items)
+  if (account.value !== currentAccount) return
+  orders.value = orders.value.map((order) => order.id === id ? { ...order, deliveryVerification } : order)
+}
+
 function reviewRecurring(plan: ShopRecurringOrder) {
   if (basketNeedsChoice.value || checkoutNeedsRecovery.value) return
   clearMessages()
@@ -1067,7 +1077,7 @@ async function openPaystack(url: string, items: ShopCheckoutOrderInput['items'])
     try {
       // Payment must still open if CSS animation events are unavailable.
       await new Promise<void>((resolve) => {
-        const timer = window.setTimeout(finish, 720)
+        const timer = window.setTimeout(finish, 2000)
         function finish() {
           window.clearTimeout(timer)
           signal.removeEventListener('abort', finish)
@@ -1698,7 +1708,7 @@ const tabClass = (on: boolean) =>
             <span class="rounded-full bg-slate-800 px-3 py-1 text-xs font-bold capitalize">{{ order.paymentStatus.replace('_', ' ') }}</span>
           </div>
           <ul class="mt-5 space-y-2 border-t border-slate-800 pt-4 text-sm">
-            <li v-for="item in order.items" :key="`${order.id}-${item.productName}`" class="flex justify-between gap-4">
+            <li v-for="(item, index) in order.items" :key="item.orderItemId ?? index" class="flex justify-between gap-4">
               <span>
                 {{ item.productName }}
                 <small v-if="item.provenance === 'trovara_sourced'" class="ml-2 rounded-full bg-farm-gold/10 px-2 py-1 font-bold text-farm-gold">Trovara Sourced</small>
@@ -1739,6 +1749,7 @@ const tabClass = (on: boolean) =>
             >Check payment</button>
             <button type="button" class="rounded-xl border border-slate-700 px-4 py-3 text-sm font-bold text-os-fg disabled:opacity-50" :disabled="basketNeedsChoice || checkoutNeedsRecovery" @click="reorder(order)">Order again</button>
           </div>
+          <OrderDeliveryReceipt :order="order" :save="saveDeliveryReceipt" />
         </article>
       </div>
       <div v-else :class="cardClass" class="mt-6 text-center text-slate-500">No orders yet. Your first order will appear here.</div>

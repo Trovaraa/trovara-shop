@@ -16,7 +16,7 @@ const status = 'Opening Paystack for payment…'
             v-for="(crop, index) in crops"
             :key="index"
             class="plant"
-            :style="{ '--plot': index, '--delay': index * 48 + 'ms' }"
+            :style="{ '--plot': index, '--delay': index * 120 + 'ms' }"
           >
             <span class="stalk"></span>
             <span class="produce" :class="{ tomato: crop.toLowerCase().includes('tomato') }">
@@ -95,7 +95,7 @@ const status = 'Opening Paystack for payment…'
   border-radius: 4px;
   background: #a0cc77;
   transform-origin: bottom;
-  animation: stem-cut 360ms var(--delay) ease-in both;
+  animation: stem-cut 1020ms var(--delay) ease-in both;
 }
 
 .produce {
@@ -109,7 +109,7 @@ const status = 'Opening Paystack for payment…'
   background: radial-gradient(ellipse at 68% 24%, #b3ce73, #538d48 74%);
   box-shadow: 0 0.25rem 0.5rem rgb(13 35 23 / 36%);
   overflow: hidden;
-  animation: gather-crop 580ms var(--delay) cubic-bezier(0.3, 0.65, 0.4, 1) both;
+  animation: gather-crop 1560ms var(--delay) cubic-bezier(0.3, 0.65, 0.4, 1) both;
 }
 
 .produce img {
@@ -135,7 +135,7 @@ const status = 'Opening Paystack for payment…'
   border-radius: 50%;
   opacity: 0;
   filter: drop-shadow(0 0 0.35rem #f4d177);
-  animation: harvest-sweep 450ms ease-out both;
+  animation: harvest-sweep 1220ms ease-out both;
 }
 
 .crate {
