@@ -128,14 +128,9 @@ export type ShopDraftBasket = {
   updatedAt: string | null
 }
 
-export type ShopDeliveryQuantity = {
-  orderItemId: string
-  quantity: number
-}
-
 export type ShopDeliveryReport = {
   recordedAt: string
-  items: ShopDeliveryQuantity[]
+  items: { orderItemId: string; quantity: number }[]
 }
 
 export type ShopDeliveryVerification = {
@@ -305,10 +300,10 @@ export const shopApi = {
   logout: () => request<{ ok: boolean }>('/logout', { method: 'POST' }),
   me: () => request<{ account: ShopAccount; channels: { channel: string; name: string | null }[] }>('/me'),
   orders: () => request<{ orders: ShopOrder[] }>('/orders'),
-  confirmDeliveryReceipt: (id: string, items: ShopDeliveryQuantity[]) =>
+  confirmDelivery: (id: string) =>
     request<{ deliveryVerification: ShopDeliveryVerification }>(`/orders/${encodeURIComponent(id)}/delivery-receipt`, {
       method: 'POST',
-      body: JSON.stringify({ items }),
+      body: JSON.stringify({ confirmed: true }),
     }),
   recurringOrders: () => request<{ recurringOrders: ShopRecurringOrder[] }>('/recurring-orders'),
   basket: () => request<{ basket: ShopDraftBasket }>('/basket'),

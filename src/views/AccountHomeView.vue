@@ -10,7 +10,6 @@ import {
   type ShopCheckoutOrder,
   type ShopCheckoutOrderInput,
   type ShopCheckoutQuote,
-  type ShopDeliveryQuantity,
   type ShopOrder,
   type ShopProduct,
   type ShopCredits,
@@ -28,7 +27,7 @@ import { SHOP_STAGING } from '@/lib/shop-environment'
 import { buildWhatsAppLink, buildWhatsAppShareLink } from '@/lib/whatsapp'
 import { TELEGRAM_ORDER_URL } from '@/lib/telegram'
 import CheckoutHarvest from '@/components/CheckoutHarvest.vue'
-import OrderDeliveryReceipt from '@/components/OrderDeliveryReceipt.vue'
+import OrderDeliveryConfirmation from '@/components/OrderDeliveryConfirmation.vue'
 import ShopHeroArt from '@/components/ShopHeroArt.vue'
 import { FARM_PRODUCTS_URL, productImage } from '@/lib/farm'
 import { applyShopIndexing } from '@/lib/indexing'
@@ -730,10 +729,10 @@ function reorder(order: ShopOrder) {
   beginCheckout()
 }
 
-async function saveDeliveryReceipt(id: string, items: ShopDeliveryQuantity[]) {
+async function confirmDelivery(id: string) {
   const currentAccount = account.value
   if (!currentAccount) throw new Error('Sign in to confirm your delivery.')
-  const { deliveryVerification } = await shopApi.confirmDeliveryReceipt(id, items)
+  const { deliveryVerification } = await shopApi.confirmDelivery(id)
   if (account.value !== currentAccount) return
   orders.value = orders.value.map((order) => order.id === id ? { ...order, deliveryVerification } : order)
 }
@@ -1749,7 +1748,7 @@ const tabClass = (on: boolean) =>
             >Check payment</button>
             <button type="button" class="rounded-xl border border-slate-700 px-4 py-3 text-sm font-bold text-os-fg disabled:opacity-50" :disabled="basketNeedsChoice || checkoutNeedsRecovery" @click="reorder(order)">Order again</button>
           </div>
-          <OrderDeliveryReceipt :order="order" :save="saveDeliveryReceipt" />
+          <OrderDeliveryConfirmation :order="order" :confirm="confirmDelivery" />
         </article>
       </div>
       <div v-else :class="cardClass" class="mt-6 text-center text-slate-500">No orders yet. Your first order will appear here.</div>

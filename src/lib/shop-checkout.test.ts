@@ -36,21 +36,21 @@ describe('Shop CSRF token refresh', () => {
     expect(headers.get('X-CSRF-Token')).toBe('current-cookie-token')
   })
 
-  it('posts order receipt quantities with the shop session and CSRF token', async () => {
-    const items = [{ orderItemId: 'line-1', quantity: 0 }]
+  it('posts a yes confirmation with the shop session and CSRF token', async () => {
+    const items = [{ orderItemId: 'line-1', quantity: 2 }]
     const deliveryVerification = { dispatch: null, customer: { recordedAt: '2099-05-12T12:00:00Z', items } }
     const fetchMock = vi.fn<typeof fetch>()
-      .mockResolvedValueOnce(Response.json({ csrfToken: 'receipt-token' }))
+      .mockResolvedValueOnce(Response.json({ csrfToken: 'delivery-token' }))
       .mockResolvedValueOnce(Response.json({ deliveryVerification }))
     vi.stubGlobal('fetch', fetchMock)
-    document.cookie = 'trovara_shop_csrf=receipt-token; Path=/'
+    document.cookie = 'trovara_shop_csrf=delivery-token; Path=/'
     await shopApi.session()
 
-    await expect(shopApi.confirmDeliveryReceipt('order-1', items)).resolves.toEqual({ deliveryVerification })
+    await expect(shopApi.confirmDelivery('order-1')).resolves.toEqual({ deliveryVerification })
     const [path, options] = fetchMock.mock.calls[1]
     expect(String(path)).toMatch(/\/orders\/order-1\/delivery-receipt$/)
-    expect(options).toMatchObject({ method: 'POST', credentials: 'include', body: JSON.stringify({ items }) })
-    expect(new Headers(options?.headers).get('X-CSRF-Token')).toBe('receipt-token')
+    expect(options).toMatchObject({ method: 'POST', credentials: 'include', body: JSON.stringify({ confirmed: true }) })
+    expect(new Headers(options?.headers).get('X-CSRF-Token')).toBe('delivery-token')
   })
 
   it('does not send the same-origin cookie token to a separately configured API', async () => {

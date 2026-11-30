@@ -75,7 +75,7 @@ vi.mock('@/lib/shop', () => {
         ],
       }),
       orders: vi.fn().mockResolvedValue({ orders: [] }),
-      confirmDeliveryReceipt: vi.fn(),
+      confirmDelivery: vi.fn(),
       login: vi.fn(),
       logout: vi.fn().mockResolvedValue({}),
       placeOrder: vi.fn().mockResolvedValue({ reference: 'TEST-ORDER' }),
@@ -603,7 +603,7 @@ describe('reviewed pilot checkout', () => {
   })
 })
 
-describe('Order receipt confirmation', () => {
+describe('Order delivery confirmation', () => {
   const dispatched: ShopOrder = {
     id: 'delivery-order',
     reference: 'DELIVERY-ORDER',
@@ -634,56 +634,61 @@ describe('Order receipt confirmation', () => {
     return view
   }
 
-  beforeEach(() => vi.mocked(shopApi.confirmDeliveryReceipt).mockReset())
+  beforeEach(() => vi.mocked(shopApi.confirmDelivery).mockReset())
 
-  it('saves independently reported quantities and shows the recorded receipt on the order', async () => {
+  it('confirms the entire order with a single Yes and can retry a failed request', async () => {
     const customer = {
       recordedAt: '2099-05-12T12:00:00.000Z',
       items: [
-        { orderItemId: 'line-1', quantity: 0 },
-        { orderItemId: 'line-2', quantity: 2 },
+        { orderItemId: 'line-1', quantity: 2 },
+        { orderItemId: 'line-2', quantity: 1 },
       ],
     }
-    vi.mocked(shopApi.confirmDeliveryReceipt).mockRejectedValueOnce(new Error('Connection lost. Try again.'))
+    vi.mocked(shopApi.confirmDelivery).mockRejectedValueOnce(new Error('Connection lost. Try again.'))
       .mockResolvedValueOnce({ deliveryVerification: { dispatch: null, customer } })
     const view = await openOrders([dispatched], document.body)
-    const confirm = view.findAll('button').find((button) => button.text() === 'Confirm receipt')!
+    expect(view.get('h4').text()).toBe('Have these items been delivered?')
+    expect(view.find('article input[type="number"]').exists()).toBe(false)
+    const confirm = view.get('article section button')
+    expect(confirm.text()).toBe('Yes')
     await confirm.trigger('click')
-    expect(document.activeElement).toBe(view.get('form h4').element)
-    const fields = view.findAll<HTMLInputElement>('form input[type="number"]')
-    expect(fields.map((input) => input.element.value)).toEqual(['2', '1'])
-    await fields[0].setValue('0')
-    await fields[1].setValue('2')
-    await view.get('form').trigger('submit')
     await flushPromises()
     expect(view.get('[role="alert"]').text()).toBe('Connection lost. Try again.')
-    expect(fields.map((input) => input.element.value)).toEqual(['0', '2'])
-
-    await view.get('form').trigger('submit')
+    await confirm.trigger('click')
     await flushPromises()
-    expect(shopApi.confirmDeliveryReceipt).toHaveBeenLastCalledWith(dispatched.id, customer.items)
-    expect(shopApi.confirmDeliveryReceipt).toHaveBeenCalledTimes(2)
+    expect(shopApi.confirmDelivery).toHaveBeenLastCalledWith(dispatched.id)
+    expect(shopApi.confirmDelivery).toHaveBeenCalledTimes(2)
     expect(view.get('h3').text()).toBe('dispatched')
     expect(view.get('time').attributes('datetime')).toBe(customer.recordedAt)
-    expect(view.text()).toContain('0 kg received')
-    expect(view.text()).toContain('2 kg received')
+    expect(view.get('h4').text()).toBe('Delivery confirmed')
     expect(document.activeElement).toBe(view.get('h4').element)
-    expect(view.text()).not.toContain('Save receipt')
-    expect(view.text()).not.toContain('Confirm receipt')
+    expect(view.findAll('button').some((control) => control.text() === 'Yes')).toBe(false)
     view.unmount()
   })
 
-  it('offers receipt only for eligible orders with tracked lines', async () => {
+  it('offers confirmation only for eligible orders with items', async () => {
     const view = await openOrders([
       { ...dispatched, id: 'pending', status: 'pending' },
       { ...dispatched, id: 'old-api', deliveryVerification: undefined },
-      { ...dispatched, id: 'no-line-id', items: [{ ...dispatched.items[0], orderItemId: undefined }] },
+      { ...dispatched, id: 'no-items', items: [] },
       { ...dispatched, id: 'delivered', status: 'delivered' },
     ])
-    const receipts = view.findAll('button').filter((button) => button.text() === 'Confirm receipt')
-    expect(receipts).toHaveLength(1)
-    expect(receipts[0].element.closest('article')?.querySelector('h3')?.textContent).toBe('delivered')
-    expect(shopApi.confirmDeliveryReceipt).not.toHaveBeenCalled()
+    const confirmations = view.findAll('button').filter((button) => button.text() === 'Yes')
+    expect(confirmations).toHaveLength(1)
+    expect(confirmations[0].element.closest('article')?.querySelector('h3')?.textContent).toBe('delivered')
+    expect(shopApi.confirmDelivery).not.toHaveBeenCalled()
+    view.unmount()
+  })
+
+  it('keeps a previously reported short delivery visible without treating it as fully confirmed', async () => {
+    const customer = {
+      recordedAt: '2099-05-12T12:00:00.000Z',
+      items: [{ orderItemId: 'line-1', quantity: 0 }, { orderItemId: 'line-2', quantity: 1 }],
+    }
+    const view = await openOrders([{ ...dispatched, deliveryVerification: { dispatch: null, customer } }])
+    expect(view.get('h4').text()).toBe('Delivery report recorded')
+    expect(view.text()).toContain('0 kg received')
+    expect(view.findAll('button').some((control) => control.text() === 'Yes')).toBe(false)
     view.unmount()
   })
 })
