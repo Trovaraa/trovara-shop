@@ -1,6 +1,6 @@
 import { flushPromises, mount } from '@vue/test-utils'
-import { describe, expect, it, vi } from 'vitest'
-import { shopApi, ShopApiError } from '@/lib/shop'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { shopApi, ShopApiError, type ShopOrder } from '@/lib/shop'
 import AccountHomeView from './AccountHomeView.vue'
 
 vi.mock('@/lib/shop', () => {
@@ -68,6 +68,7 @@ vi.mock('@/lib/shop', () => {
         ],
       }),
       orders: vi.fn().mockResolvedValue({ orders: [] }),
+      confirmDelivery: vi.fn(),
       placeOrder: vi.fn().mockResolvedValue({ reference: 'TEST-ORDER' }),
       me: vi.fn().mockResolvedValue({ account: {}, channels: [] }),
       linkCode: vi.fn().mockResolvedValue({
@@ -97,6 +98,101 @@ vi.mock('@/lib/shop', () => {
       }),
     },
   }
+})
+
+describe('Order delivery confirmation', () => {
+  const dispatched: ShopOrder = {
+    id: 'delivery-order',
+    reference: 'DELIVERY-ORDER',
+    status: 'dispatched',
+    paymentStatus: 'paid',
+    totalAmount: 7_800,
+    currency: 'NGN',
+    source: 'web',
+    createdAt: '2099-05-12T09:00:00Z',
+    lotCode: null,
+    traceabilityUrl: null,
+    deliveryDate: null,
+    deliverySlotId: null,
+    deliveryLabel: null,
+    deliveryStartTime: null,
+    deliveryEndTime: null,
+    deliveryVerification: { dispatch: null, customer: null },
+    items: [
+      { orderItemId: 'line-1', productId: 'plantain-1', productName: 'Plantain', quantity: 2, unit: 'kg', provenance: 'trovara_grown' },
+      { orderItemId: 'line-2', productId: 'tomato-1', productName: 'Tomatoes', quantity: 1, unit: 'kg', provenance: 'trovara_sourced' },
+    ],
+  }
+
+  async function openOrders(orders: ShopOrder[], attachTo?: HTMLElement) {
+    vi.mocked(shopApi.orders).mockResolvedValueOnce({ orders })
+    const view = mount(AccountHomeView, { attachTo })
+    await flushPromises()
+    await view.findAll('button').find((button) => button.text().startsWith('My orders'))!.trigger('click')
+    return view
+  }
+
+  beforeEach(() => vi.mocked(shopApi.confirmDelivery).mockReset())
+
+  it('confirms just the selected order with a single Yes and allows retry after an error', async () => {
+    const customer = {
+      recordedAt: '2099-05-12T12:00:00.000Z',
+      items: [
+        { orderItemId: 'line-1', quantity: 2 },
+        { orderItemId: 'line-2', quantity: 1 },
+      ],
+    }
+    vi.mocked(shopApi.confirmDelivery).mockRejectedValueOnce(new Error('Connection lost. Try again.'))
+      .mockResolvedValueOnce({ deliveryVerification: { dispatch: null, customer } })
+    const other = { ...dispatched, id: 'another-order', reference: 'ANOTHER-ORDER' }
+    const view = await openOrders([other, dispatched], document.body)
+    const [first, selected] = view.findAll('article')
+    expect(selected.get('h4').text()).toBe('Have these items arrived?')
+    expect(selected.find('input[type="number"]').exists()).toBe(false)
+    const confirm = selected.get('section button')
+    expect(confirm.text()).toBe('Yes')
+    await confirm.trigger('click')
+    await flushPromises()
+    expect(selected.get('[role="alert"]').text()).toBe('Connection lost. Try again.')
+    await confirm.trigger('click')
+    await flushPromises()
+    expect(shopApi.confirmDelivery).toHaveBeenNthCalledWith(1, dispatched.id)
+    expect(shopApi.confirmDelivery).toHaveBeenNthCalledWith(2, dispatched.id)
+    expect(shopApi.confirmDelivery).toHaveBeenCalledTimes(2)
+    expect(selected.get('h3').text()).toBe('dispatched')
+    expect(selected.get('time').attributes('datetime')).toBe(customer.recordedAt)
+    expect(selected.get('h4').text()).toBe('Delivery confirmed')
+    expect(document.activeElement).toBe(selected.get('h4').element)
+    expect(selected.find('section button').exists()).toBe(false)
+    expect(first.get('section button').text()).toBe('Yes')
+    view.unmount()
+  })
+
+  it('offers confirmation only for eligible orders with items and delivery verification support', async () => {
+    const view = await openOrders([
+      { ...dispatched, id: 'pending', status: 'pending' },
+      { ...dispatched, id: 'old-api', deliveryVerification: undefined },
+      { ...dispatched, id: 'no-items', items: [] },
+      { ...dispatched, id: 'delivered', status: 'delivered' },
+    ])
+    const confirmations = view.findAll('button').filter((button) => button.text() === 'Yes')
+    expect(confirmations).toHaveLength(1)
+    expect(confirmations[0].element.closest('article')?.querySelector('h3')?.textContent).toBe('delivered')
+    expect(shopApi.confirmDelivery).not.toHaveBeenCalled()
+    view.unmount()
+  })
+
+  it('keeps a previously reported short delivery visible', async () => {
+    const customer = {
+      recordedAt: '2099-05-12T12:00:00.000Z',
+      items: [{ orderItemId: 'line-1', quantity: 0 }, { orderItemId: 'line-2', quantity: 1 }],
+    }
+    const view = await openOrders([{ ...dispatched, deliveryVerification: { dispatch: null, customer } }])
+    expect(view.get('h4').text()).toBe('Delivery report recorded')
+    expect(view.text()).toContain('0 kg received')
+    expect(view.find('article section button').exists()).toBe(false)
+    view.unmount()
+  })
 })
 
 describe('Shop landing', () => {

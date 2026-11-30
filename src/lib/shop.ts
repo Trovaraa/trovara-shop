@@ -68,6 +68,16 @@ export type ShopDraftBasket = {
   updatedAt: string | null
 }
 
+type ShopDeliveryReport = {
+  recordedAt: string
+  items: { orderItemId: string; quantity: number }[]
+}
+
+export type ShopDeliveryVerification = {
+  dispatch: ShopDeliveryReport | null
+  customer: ShopDeliveryReport | null
+}
+
 export type ShopOrder = {
   id: string
   reference: string
@@ -84,7 +94,9 @@ export type ShopOrder = {
   deliveryLabel: string | null
   deliveryStartTime: string | null
   deliveryEndTime: string | null
+  deliveryVerification?: ShopDeliveryVerification
   items: {
+    orderItemId?: string
     productId: string | null
     productName: string
     quantity: number
@@ -196,6 +208,11 @@ export const shopApi = {
   logout: () => request<{ ok: boolean }>('/logout', { method: 'POST' }),
   me: () => request<{ account: ShopAccount; channels: { channel: string; name: string | null }[] }>('/me'),
   orders: () => request<{ orders: ShopOrder[] }>('/orders'),
+  confirmDelivery: (id: string) =>
+    request<{ deliveryVerification: ShopDeliveryVerification }>(`/orders/${encodeURIComponent(id)}/delivery-receipt`, {
+      method: 'POST',
+      body: JSON.stringify({ confirmed: true }),
+    }),
   recurringOrders: () => request<{ recurringOrders: ShopRecurringOrder[] }>('/recurring-orders'),
   basket: () => request<{ basket: ShopDraftBasket }>('/basket'),
   saveBasket: (body: Pick<ShopDraftBasket, 'items' | 'familyBasketActive'>) =>

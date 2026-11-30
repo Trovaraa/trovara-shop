@@ -17,6 +17,7 @@ import {
 import { bookableDeliverySlots, formatDeliveryDate, formatDeliveryHours } from '@/lib/shop-delivery'
 import { buildWhatsAppLink } from '@/lib/whatsapp'
 import { TELEGRAM_ORDER_URL } from '@/lib/telegram'
+import OrderDeliveryConfirmation from '@/components/OrderDeliveryConfirmation.vue'
 import ShopHeroArt from '@/components/ShopHeroArt.vue'
 import { FARM_PRODUCTS_URL, productImage } from '@/lib/farm'
 import { applyShopIndexing } from '@/lib/indexing'
@@ -449,6 +450,14 @@ function reorder(order: ShopOrder) {
   scheduleBasketSync()
   activeTab.value = 'shop'
   beginCheckout()
+}
+
+async function confirmDelivery(id: string) {
+  const currentAccount = account.value
+  if (!currentAccount) throw new Error('Sign in to confirm your delivery.')
+  const { deliveryVerification } = await shopApi.confirmDelivery(id)
+  if (account.value !== currentAccount) return
+  orders.value = orders.value.map((order) => order.id === id ? { ...order, deliveryVerification } : order)
 }
 
 function reviewRecurring(plan: ShopRecurringOrder) {
@@ -1109,7 +1118,7 @@ const tabClass = (on: boolean) =>
             <span class="rounded-full bg-slate-800 px-3 py-1 text-xs font-bold capitalize">{{ order.paymentStatus.replace('_', ' ') }}</span>
           </div>
           <ul class="mt-5 space-y-2 border-t border-slate-800 pt-4 text-sm">
-            <li v-for="item in order.items" :key="`${order.id}-${item.productName}`" class="flex justify-between gap-4">
+            <li v-for="(item, index) in order.items" :key="item.orderItemId ?? index" class="flex justify-between gap-4">
               <span>
                 {{ item.productName }}
                 <small v-if="item.provenance === 'trovara_sourced'" class="ml-2 rounded-full bg-farm-gold/10 px-2 py-1 font-bold text-farm-gold">Trovara Sourced</small>
@@ -1131,6 +1140,7 @@ const tabClass = (on: boolean) =>
           </p>
           <p v-else class="mt-5 text-xs text-slate-500">Your traceability link will appear here when the Trovara-grown lot is verified.</p>
           <button type="button" class="mt-4 rounded-xl border border-slate-700 px-4 py-3 text-sm font-bold text-os-fg" @click="reorder(order)">Order again</button>
+          <OrderDeliveryConfirmation :order="order" :confirm="confirmDelivery" />
         </article>
       </div>
       <div v-else :class="cardClass" class="mt-6 text-center text-slate-500">No orders yet. Your first order will appear here.</div>
