@@ -1,15 +1,22 @@
 import { flushPromises, mount } from '@vue/test-utils'
-import { describe, expect, it, vi } from 'vitest'
-import { shopApi, ShopApiError } from '@/lib/shop'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { shopApi, ShopApiError, isAllowedPaystackCheckoutUrl, type ShopCheckoutQuote, type ShopDeliveryArea, type ShopOrder } from '@/lib/shop'
+import { readGuestBasket } from '@/lib/guest-basket'
+import { checkoutAttemptSlot, readCheckoutAttempt, readCheckoutOrder } from '@/lib/checkout-attempt'
 import AccountHomeView from './AccountHomeView.vue'
 
 vi.mock('@/lib/shop', () => {
   class ShopApiError extends Error {
-    status = 0
-    needsVerification = false
-    needsSignIn = false
-
-    constructor(message: string, _status?: number, _needsVerification?: boolean, _needsSignIn?: boolean, readonly code?: string) {
+    constructor(
+      message: string,
+      readonly status = 0,
+      readonly needsVerification = false,
+      readonly needsSignIn = false,
+      readonly code?: string,
+      readonly quote?: ShopCheckoutQuote,
+      readonly orderId?: string,
+      readonly reference?: string,
+    ) {
       super(message)
     }
   }
@@ -17,7 +24,7 @@ vi.mock('@/lib/shop', () => {
   return {
     ShopApiError,
     formatShopPrice: () => 'Price on request',
-    isAllowedPaystackCheckoutUrl: () => false,
+    isAllowedPaystackCheckoutUrl: vi.fn(() => false),
     shopApi: {
       session: vi.fn().mockResolvedValue({
         csrfToken: 'test-csrf',
@@ -68,7 +75,12 @@ vi.mock('@/lib/shop', () => {
         ],
       }),
       orders: vi.fn().mockResolvedValue({ orders: [] }),
+      confirmDelivery: vi.fn(),
+      login: vi.fn(),
+      logout: vi.fn().mockResolvedValue({}),
       placeOrder: vi.fn().mockResolvedValue({ reference: 'TEST-ORDER' }),
+      quoteCheckout: vi.fn(),
+      resumeCheckout: vi.fn(),
       me: vi.fn().mockResolvedValue({ account: {}, channels: [] }),
       linkCode: vi.fn().mockResolvedValue({
         code: 'ABC123',
@@ -99,11 +111,592 @@ vi.mock('@/lib/shop', () => {
   }
 })
 
+async function mountShop(attachTo?: HTMLElement) {
+  const view = mount(AccountHomeView, { attachTo })
+  await vi.waitFor(() => expect(view.text()).not.toContain('Loading the shop'))
+  await flushPromises()
+  return view
+}
+
+async function openCart(view: ReturnType<typeof mount>) {
+  const trigger = view.get('button[aria-controls="shop-cart"]')
+  if (trigger.attributes('aria-expanded') !== 'true') await trigger.trigger('click')
+  return view.get<HTMLDialogElement>('#shop-cart')
+}
+
+async function closeCart(view: ReturnType<typeof mount>) {
+  await view.get('#shop-cart [aria-label="Close cart"]').trigger('click')
+}
+
+async function startCheckout(view: ReturnType<typeof mount>) {
+  const cart = await openCart(view)
+  await cart.findAll('button').find((button) => button.text() === 'Continue to checkout')!.trigger('click')
+}
+
+describe('Shop cart', () => {
+  it('removes a Family Basket and clears its guest draft so it stays removed after reload', async () => {
+    localStorage.clear()
+    vi.mocked(shopApi.session).mockResolvedValueOnce({ csrfToken: 'guest-csrf', account: null })
+    const view = await mountShop(document.body)
+    try {
+      await view.findAll('button').find((button) => button.text() === 'Build my Family Basket')!.trigger('click')
+      expect(readGuestBasket()?.familyBasketActive).toBe(true)
+      const cart = await openCart(view)
+      await cart.findAll('button').find((button) => button.text() === 'Remove Family Basket')!.trigger('click')
+      expect(cart.text()).toContain('Your cart is empty.')
+      expect(cart.findAll('button').find((button) => button.text() === 'Continue to checkout')?.attributes()).toHaveProperty('disabled')
+      expect(document.activeElement).toBe(cart.get('#shop-cart-title').element)
+      expect(readGuestBasket()).toBeNull()
+    } finally {
+      view.unmount()
+    }
+  })
+
+  it('keeps independently selected quantities of the same product and saves them as an ordinary cart', async () => {
+    vi.mocked(shopApi.saveBasket).mockClear()
+    const view = await mountShop(document.body)
+    try {
+      await view.get('[aria-label="Add to cart: Plantain"]').trigger('click')
+      await view.findAll('button').find((button) => button.text() === 'Build my Family Basket')!.trigger('click')
+      const cart = await openCart(view)
+      await cart.get('[aria-label="Increase Plantain quantity"]').trigger('click')
+      await cart.findAll('button').find((button) => button.text() === 'Remove Family Basket')!.trigger('click')
+      expect(cart.get('[aria-label="Cart items"]').text()).toContain('2 kg')
+      expect(cart.get('[aria-label="Cart items"]').text()).not.toContain('Tomatoes')
+      expect(cart.find('[aria-label="Remove Plantain from cart"]').exists()).toBe(true)
+      await vi.waitFor(() => expect(shopApi.saveBasket).toHaveBeenLastCalledWith({
+        items: [{ productId: 'plantain-1', quantity: 2 }],
+        familyBasketActive: false,
+      }))
+    } finally {
+      view.unmount()
+    }
+  })
+
+  it('removes the known Family Basket quantities from an older saved cart and keeps extras', async () => {
+    vi.mocked(shopApi.basket).mockResolvedValueOnce({
+      basket: {
+        items: [{ productId: 'plantain-1', quantity: 3 }, { productId: 'tomato-1', quantity: 1 }],
+        familyBasketActive: true,
+        updatedAt: '2026-11-30T12:00:00Z',
+      },
+    })
+    const view = await mountShop(document.body)
+    try {
+      const cart = await openCart(view)
+      await cart.findAll('button').find((button) => button.text() === 'Remove Family Basket')!.trigger('click')
+      expect(cart.get('[aria-label="Cart items"]').text()).toContain('1 kg')
+      expect(cart.get('[aria-label="Cart items"]').text()).not.toContain('Tomatoes')
+    } finally {
+      view.unmount()
+    }
+  })
+
+  it('increments each add, supports quantity changes and restores focus when closed', async () => {
+    const view = await mountShop(document.body)
+    try {
+      const trigger = view.get<HTMLButtonElement>('button[aria-controls="shop-cart"]')
+      const addPlantain = view.get('[aria-label="Add to cart: Plantain"]')
+      expect(trigger.attributes('aria-label')).toBe('Cart, 0 items')
+      await addPlantain.trigger('click')
+      expect(trigger.attributes('aria-label')).toBe('Cart, 1 item')
+      await addPlantain.trigger('click')
+      expect(trigger.attributes('aria-label')).toBe('Cart, 2 items')
+      expect(view.text()).toContain('2 kg in cart')
+      expect(view.get<HTMLDialogElement>('#shop-cart').element.open).toBe(false)
+
+      trigger.element.focus()
+      const cart = await openCart(view)
+      expect(cart.element.open).toBe(true)
+      expect(document.activeElement).toBe(cart.get('#shop-cart-title').element)
+      expect(cart.text()).toContain('Plantain')
+      expect(cart.text()).toContain('₦5,000.00')
+
+      await cart.get('[aria-label="Increase Plantain quantity"]').trigger('click')
+      expect(trigger.attributes('aria-label')).toBe('Cart, 3 items')
+      expect(cart.text()).toContain('₦7,500.00')
+      await cart.get('[aria-label="Decrease Plantain quantity"]').trigger('click')
+      expect(cart.text()).toContain('2 kg')
+      await cart.get('[aria-label="Remove Plantain from cart"]').trigger('click')
+      expect(trigger.attributes('aria-label')).toBe('Cart, 0 items')
+      expect(cart.text()).toContain('Your cart is empty.')
+
+      await cart.trigger('cancel')
+      expect(cart.element.open).toBe(false)
+      expect(document.activeElement).toBe(trigger.element)
+    } finally {
+      view.unmount()
+    }
+  })
+
+  it('keeps the Family Basket minimum and returns focus to the cart after checkout closes', async () => {
+    const view = await mountShop(document.body)
+    try {
+      await view.findAll('button').find((button) => button.text() === 'Build my Family Basket')!.trigger('click')
+      const cart = await openCart(view)
+      const decrease = cart.get<HTMLButtonElement>('[aria-label="Decrease Plantain quantity"]')
+      expect(decrease.element.disabled).toBe(true)
+      expect(cart.find('[aria-label="Remove Plantain from cart"]').exists()).toBe(false)
+      await cart.get('[aria-label="Increase Plantain quantity"]').trigger('click')
+      expect(decrease.element.disabled).toBe(false)
+      await decrease.trigger('click')
+      expect(decrease.element.disabled).toBe(true)
+
+      await startCheckout(view)
+      expect(cart.element.open).toBe(false)
+      expect(document.activeElement).toBe(view.get('#checkout-review-title').element)
+      await view.get('[aria-label="Close checkout"]').trigger('click')
+      expect(document.activeElement).toBe(view.get('button[aria-controls="shop-cart"]').element)
+    } finally {
+      view.unmount()
+    }
+  })
+})
+
+describe('reviewed pilot checkout', () => {
+  const accountId = 'account-1'
+  const items = [{ productId: 'plantain-1', quantity: 2 }, { productId: 'tomato-1', quantity: 1 }]
+  const quote: ShopCheckoutQuote = {
+    version: 'opaque-review-1',
+    expiresAt: '2099-05-15T08:00:00Z',
+    items: [
+      { ...items[0], name: 'Plantain', unit: 'kg', unitPriceKobo: 250_000, lineTotalKobo: 500_000 },
+      { ...items[1], name: 'Tomatoes', unit: 'kg', unitPriceKobo: 180_000, lineTotalKobo: 180_000 },
+    ],
+    subtotalKobo: 680_000,
+    deliveryFeeKobo: 100_025,
+    totalKobo: 780_025,
+    currency: 'NGN',
+    deliveryAreaId: 'pilot-area',
+    deliveryAreaLabel: 'Pilot delivery area',
+    deliverySlotId: 'slot-1',
+    deliverySlotLabel: 'Saturday morning',
+    deliveryDate: '2099-05-16',
+    deliveryStartTime: '09:00',
+    deliveryEndTime: '12:00',
+  }
+  const result = { reference: 'PILOT-ORDER', orderId: '00000000-0000-4000-8000-000000000001' }
+  const button = (view: ReturnType<typeof mount>, label: string) =>
+    view.findAll('button').find((candidate) => candidate.text() === label)!
+
+  async function openPilot(areas: ShopDeliveryArea[] = [{ id: quote.deliveryAreaId, label: quote.deliveryAreaLabel }]) {
+    const catalog = await shopApi.catalog()
+    vi.mocked(shopApi.catalog).mockResolvedValueOnce({
+      ...catalog,
+      deliveryTimeZone: 'Africa/Lagos',
+      checkoutPilot: { enabled: true, areas },
+      deliverySlots: [{
+        ...catalog.deliverySlots[0],
+        nextDeliveryDate: quote.deliveryDate,
+        nextOrderCutoffAt: quote.expiresAt,
+      }],
+    })
+    return mountShop(document.body)
+  }
+
+  async function submitDialog(view: ReturnType<typeof mount>) {
+    await view.get('[role="dialog"] form').trigger('submit')
+    await flushPromises()
+  }
+
+  async function review(view: ReturnType<typeof mount>) {
+    await button(view, 'Build my Family Basket').trigger('click')
+    await startCheckout(view)
+    await view.get('textarea').setValue('Synthetic household delivery address')
+    await view.get('fieldset select').setValue(quote.deliveryAreaId)
+    await submitDialog(view)
+    expect(view.get('#checkout-review-title').text()).toBe('Review your order')
+  }
+
+  beforeEach(() => {
+    localStorage.clear()
+    vi.mocked(shopApi.placeOrder).mockClear()
+    vi.mocked(shopApi.resumeCheckout).mockClear()
+    vi.mocked(shopApi.quoteCheckout).mockReset().mockResolvedValue({ quote })
+  })
+
+  afterEach(() => {
+    localStorage.clear()
+    window.history.replaceState({}, '', '/')
+  })
+
+  it('shows the location, state and estimated fee while using the final quote for checkout', async () => {
+    const view = await openPilot([
+      { id: 'legacy-area', label: 'Legacy delivery area' },
+      { id: 'yaba', label: 'Yaba', state: 'Lagos', location: 'Yaba', estimatedDeliveryFeeKobo: 0 },
+      { id: quote.deliveryAreaId, label: 'Ikeja', state: 'Lagos', location: 'Ikeja', estimatedDeliveryFeeKobo: 95_025 },
+    ])
+    await button(view, 'Build my Family Basket').trigger('click')
+    await startCheckout(view)
+    await view.get('textarea').setValue('Synthetic household delivery address')
+
+    const areas = view.get('fieldset select')
+    expect(areas.findAll('option').map((option) => option.text())).toEqual([
+      'Choose your delivery area', 'Legacy delivery area', 'Yaba, Lagos', 'Ikeja, Lagos',
+    ])
+    const dialog = view.get('[role="dialog"]')
+    await areas.setValue('legacy-area')
+    expect(dialog.text()).not.toContain('Estimated delivery fee')
+    await areas.setValue('yaba')
+    expect(dialog.get('[role="status"]').text()).toBe('Estimated delivery fee ₦0.00')
+    await areas.setValue(quote.deliveryAreaId)
+    expect(dialog.get('[role="status"]').text()).toBe('Estimated delivery fee ₦950.25')
+    expect(shopApi.quoteCheckout).not.toHaveBeenCalled()
+
+    await submitDialog(view)
+    expect(shopApi.quoteCheckout).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ deliveryAreaId: quote.deliveryAreaId }))
+    expect(dialog.text()).toContain('Delivery fee₦1,000.25')
+    expect(dialog.text()).toContain('Total to pay₦7,800.25')
+    expect(dialog.text()).not.toContain('Estimated delivery fee')
+    expect(shopApi.placeOrder).not.toHaveBeenCalled()
+    view.unmount()
+  })
+
+  it('shows exact fee and total before placing anything, then requires a new acceptance if the fee changes', async () => {
+    const replacement = { ...quote, version: 'opaque-review-2', deliveryFeeKobo: 110_075, totalKobo: 790_075 }
+    vi.mocked(shopApi.placeOrder)
+      .mockRejectedValueOnce(new ShopApiError('Your delivery fee changed.', 409, false, false, 'checkout_quote_changed', replacement))
+      .mockResolvedValueOnce({ ...result, paymentState: 'paid' })
+    const view = await openPilot()
+    await review(view)
+    expect(document.activeElement).toBe(view.get('#checkout-review-title').element)
+    expect(view.get('[role="dialog"]').text()).toContain('7,800.25')
+    expect(view.get('[role="dialog"]').text()).toContain('1,000.25')
+    expect(view.get('[role="dialog"]').text()).toContain('09:00–12:00 WAT')
+    expect(shopApi.placeOrder).not.toHaveBeenCalled()
+
+    await submitDialog(view)
+    await vi.waitFor(() => expect(view.get('[role="alert"]').text()).toBe('Your delivery fee changed.'))
+    expect(view.get('[role="dialog"]').text()).toContain('7,900.75')
+    expect(shopApi.placeOrder).toHaveBeenCalledTimes(1)
+    await submitDialog(view)
+    await vi.waitFor(() => expect(view.text()).toContain('Order PILOT-ORDER has been received'))
+    const [first, second] = vi.mocked(shopApi.placeOrder).mock.calls.map(([body]) => body)
+    expect(first.quoteVersion).toBe(quote.version)
+    expect(second.quoteVersion).toBe(replacement.version)
+    expect(second.idempotencyKey).toBe(first.idempotencyKey)
+    expect(first.idempotencyKey).toMatch(/^[a-f\d-]{36}$/)
+    view.unmount()
+  })
+
+  it('recovers the same committed order after a lost response and reload without persisting checkout details', async () => {
+    vi.mocked(shopApi.placeOrder).mockRejectedValueOnce(new Error('Connection lost'))
+    vi.mocked(shopApi.resumeCheckout).mockResolvedValueOnce({ ...result, paymentState: 'paid' })
+    const view = await openPilot()
+    await review(view)
+    await submitDialog(view)
+    await vi.waitFor(() => expect(view.get('[role="alert"]').text()).toContain('Check its status'))
+    const key = vi.mocked(shopApi.placeOrder).mock.calls[0][0].idempotencyKey
+    const slot = await checkoutAttemptSlot(accountId)
+    expect(readCheckoutAttempt(slot)).toBe(key)
+    expect(localStorage.length).toBe(1)
+    expect(localStorage.getItem(slot)).toBe(key)
+    view.unmount()
+
+    const reloaded = await openPilot()
+    await vi.waitFor(() => expect(reloaded.text()).toContain('Previous checkout'))
+    await button(reloaded, 'Check order status').trigger('click')
+    await vi.waitFor(() => expect(reloaded.text()).toContain('Order PILOT-ORDER has been received'))
+    expect(shopApi.resumeCheckout).toHaveBeenCalledExactlyOnceWith({ idempotencyKey: key })
+    expect(shopApi.placeOrder).toHaveBeenCalledTimes(1)
+    expect(readCheckoutAttempt(slot)).toBe('')
+    reloaded.unmount()
+  })
+
+  it('retries with the same key after a reload when no committed order is found yet', async () => {
+    vi.mocked(shopApi.placeOrder)
+      .mockRejectedValueOnce(new Error('Connection lost'))
+      .mockResolvedValueOnce({ ...result, paymentState: 'paid' })
+    vi.mocked(shopApi.resumeCheckout).mockRejectedValueOnce(
+      new ShopApiError('Checkout not found', 404, false, false, 'checkout_not_found'),
+    )
+    const original = await openPilot()
+    await review(original)
+    await submitDialog(original)
+    await vi.waitFor(() => expect(original.text()).toContain('Check its status'))
+    original.unmount()
+
+    const reloaded = await openPilot()
+    await vi.waitFor(() => expect(reloaded.text()).toContain('Previous checkout'))
+    await button(reloaded, 'Check order status').trigger('click')
+    await vi.waitFor(() => expect(reloaded.text()).toContain('using the same checkout'))
+    await review(reloaded)
+    await submitDialog(reloaded)
+    await vi.waitFor(() => expect(reloaded.text()).toContain('Order PILOT-ORDER has been received'))
+    expect(vi.mocked(shopApi.placeOrder).mock.calls.map(([body]) => body.idempotencyKey))
+      .toEqual([expect.any(String), vi.mocked(shopApi.placeOrder).mock.calls[0][0].idempotencyKey])
+    reloaded.unmount()
+  })
+
+  it('continues payment for the recorded order using the original key', async () => {
+    vi.mocked(shopApi.placeOrder).mockResolvedValueOnce({ ...result, paymentState: 'pending' })
+    const hosted = 'https://checkout.paystack.com/synthetic-test-checkout'
+    vi.mocked(isAllowedPaystackCheckoutUrl).mockImplementationOnce((url) => url === hosted)
+    vi.mocked(shopApi.resumeCheckout)
+      .mockResolvedValueOnce({ ...result, paymentState: 'ready', payment: { authorizationUrl: hosted, amountKobo: quote.totalKobo } })
+      .mockResolvedValueOnce({ ...result, paymentState: 'paid' })
+    const view = await openPilot()
+    await review(view)
+    await submitDialog(view)
+    await vi.waitFor(() => expect(view.text()).toContain('Order PILOT-ORDER was received'))
+    expect(view.find('[role="dialog"]').exists()).toBe(false)
+    await button(view, 'Check payment status').trigger('click')
+    await vi.waitFor(() => expect(view.get('a[href="https://checkout.paystack.com/synthetic-test-checkout"]').text()).toBe('Continue to Paystack'))
+    expect(shopApi.resumeCheckout).toHaveBeenCalledExactlyOnceWith({ idempotencyKey: vi.mocked(shopApi.placeOrder).mock.calls[0][0].idempotencyKey })
+    await button(view, 'Check payment status').trigger('click')
+    await vi.waitFor(() => expect(view.text()).toContain('Order PILOT-ORDER has been received'))
+    expect(view.text()).not.toContain('Continue to Paystack')
+    expect(shopApi.placeOrder).toHaveBeenCalledTimes(1)
+    view.unmount()
+  })
+
+  it('harvests the accepted basket briefly before continuing to the verified payment page', async () => {
+    const hosted = 'https://checkout.paystack.com/synthetic-harvest-checkout'
+    const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => {})
+    const media = vi.spyOn(window, 'matchMedia').mockReturnValue({ matches: false } as MediaQueryList)
+    vi.mocked(isAllowedPaystackCheckoutUrl).mockImplementationOnce((url) => url === hosted)
+    vi.mocked(shopApi.placeOrder).mockResolvedValueOnce({
+      ...result, paymentState: 'ready', payment: { authorizationUrl: hosted, amountKobo: quote.totalKobo },
+    })
+    const view = await openPilot()
+    try {
+      await review(view)
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      await submitDialog(view)
+      await vi.advanceTimersByTimeAsync(0)
+      const harvest = document.querySelector('.harvest-backdrop')
+      expect(harvest?.textContent).toContain('Opening Paystack for payment…')
+      expect(harvest?.querySelectorAll('.plant')).toHaveLength(2)
+      expect(harvest?.querySelector('img')?.getAttribute('src')).toContain('trovara-fresh-plantain.jpg')
+      expect(assign).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(document.querySelector('.harvest-backdrop')).not.toBeNull()
+      expect(assign).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(assign).toHaveBeenCalledExactlyOnceWith(hosted)
+      expect(document.querySelector('.harvest-backdrop')).toBeNull()
+      expect(shopApi.placeOrder).toHaveBeenCalledTimes(1)
+    } finally {
+      view.unmount()
+      vi.useRealTimers()
+      assign.mockRestore()
+      media.mockRestore()
+    }
+  })
+
+  it.each([
+    { label: 'skips the animation for reduced motion', reduce: true, amount: quote.totalKobo, opens: true },
+    { label: 'does not advance automatically for a different amount', reduce: false, amount: quote.totalKobo + 1, opens: false },
+    { label: 'does not animate or open an unapproved payment URL', reduce: false, amount: quote.totalKobo, opens: false, invalidUrl: true },
+  ])('$label', async ({ reduce, amount, opens, invalidUrl }) => {
+    const hosted = 'https://checkout.paystack.com/synthetic-harvest-checkout'
+    const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => {})
+    const media = vi.spyOn(window, 'matchMedia').mockReturnValue({ matches: reduce } as MediaQueryList)
+    vi.mocked(isAllowedPaystackCheckoutUrl).mockImplementationOnce((url) => url === hosted)
+    vi.mocked(shopApi.placeOrder).mockResolvedValueOnce({
+      ...result, paymentState: 'ready', payment: {
+        authorizationUrl: invalidUrl ? 'https://checkout.example.invalid' : hosted,
+        amountKobo: amount,
+      },
+    })
+    const view = await openPilot()
+    try {
+      await review(view)
+      await submitDialog(view)
+      await vi.waitFor(() => expect(view.text()).toContain('Order PILOT-ORDER'))
+      expect(document.querySelector('.harvest-backdrop')).toBeNull()
+      if (opens) expect(assign).toHaveBeenCalledExactlyOnceWith(hosted)
+      else expect(assign).not.toHaveBeenCalled()
+    } finally {
+      view.unmount()
+      assign.mockRestore()
+      media.mockRestore()
+    }
+  })
+
+  it('can edit delivery details and returns focus to the editable address', async () => {
+    const view = await openPilot()
+    await review(view)
+    await button(view, 'Edit delivery details').trigger('click')
+    expect(document.activeElement).toBe(view.get('textarea').element)
+    expect(view.get('textarea').element.value).toBe('Synthetic household delivery address')
+    expect(shopApi.placeOrder).not.toHaveBeenCalled()
+    view.unmount()
+  })
+
+  it('keeps invalid delivery details in the edit form before quoting availability', async () => {
+    const view = await openPilot()
+    await button(view, 'Build my Family Basket').trigger('click')
+    await startCheckout(view)
+    await view.get('textarea').setValue('Synthetic household delivery address')
+    await view.get('input[type="tel"]').setValue('123')
+    await view.get('fieldset select').setValue(quote.deliveryAreaId)
+    await submitDialog(view)
+    expect(view.get('[role="alert"]').text()).toContain('Enter a delivery phone number')
+    expect(shopApi.quoteCheckout).not.toHaveBeenCalled()
+    expect(shopApi.placeOrder).not.toHaveBeenCalled()
+    view.unmount()
+  })
+
+  it('recovers the prior unpaid order after another checkout has already created it', async () => {
+    vi.mocked(shopApi.placeOrder).mockRejectedValueOnce(new ShopApiError(
+      'This account already has an order waiting for payment.', 409, false, false,
+      'checkout_already_pending', undefined, result.orderId, result.reference,
+    ))
+    vi.mocked(shopApi.resumeCheckout).mockResolvedValueOnce({ ...result, paymentState: 'paid' })
+    const view = await openPilot()
+    await review(view)
+    await submitDialog(view)
+    await vi.waitFor(() => expect(view.text()).toContain('An order is already waiting for payment'))
+    expect(view.find('[role="dialog"]').exists()).toBe(false)
+    expect(shopApi.resumeCheckout).not.toHaveBeenCalled()
+    const slot = await checkoutAttemptSlot(accountId)
+    expect(readCheckoutAttempt(slot)).toBe('')
+    expect(readCheckoutOrder(slot)).toBe(result.orderId)
+    view.unmount()
+
+    const reloaded = await openPilot()
+    await vi.waitFor(() => expect(reloaded.text()).toContain('Previous checkout'))
+    await button(reloaded, 'Check order status').trigger('click')
+    await vi.waitFor(() => expect(reloaded.text()).toContain('Order PILOT-ORDER has been received'))
+    expect(shopApi.resumeCheckout).toHaveBeenCalledExactlyOnceWith({ orderId: result.orderId })
+    expect(shopApi.placeOrder).toHaveBeenCalledTimes(1)
+    expect(readCheckoutOrder(slot)).toBe('')
+    reloaded.unmount()
+  })
+
+  it('recovers payment from My orders after a checkout return without browser storage', async () => {
+    const order: ShopOrder = {
+      id: result.orderId,
+      reference: result.reference,
+      status: 'pending',
+      paymentStatus: 'unpaid',
+      totalAmount: 7_800,
+      currency: 'NGN',
+      source: 'web',
+      createdAt: '2099-05-12T09:00:00Z',
+      lotCode: null,
+      traceabilityUrl: null,
+      deliveryDate: quote.deliveryDate,
+      deliverySlotId: quote.deliverySlotId,
+      deliveryLabel: quote.deliverySlotLabel,
+      deliveryStartTime: quote.deliveryStartTime,
+      deliveryEndTime: quote.deliveryEndTime,
+      deliveryFeeKobo: quote.deliveryFeeKobo,
+      checkoutTotalKobo: quote.totalKobo,
+      deliveryAreaLabel: quote.deliveryAreaLabel,
+      items: [{ productId: 'plantain-1', productName: 'Plantain', quantity: 2, unit: 'kg', provenance: 'trovara_grown' }],
+    }
+    vi.mocked(shopApi.orders).mockResolvedValueOnce({ orders: [order] })
+    vi.mocked(shopApi.resumeCheckout).mockResolvedValueOnce({ ...result, paymentState: 'paid' })
+    window.history.replaceState({}, '', '/?checkout=return&reference=not-payment-evidence')
+    const view = await openPilot()
+    await vi.waitFor(() => expect(view.text()).toContain(order.reference))
+    expect(view.text()).toContain('7,800.25')
+    expect(view.text()).toContain('unpaid')
+    expect(shopApi.resumeCheckout).not.toHaveBeenCalled()
+    await button(view, 'Check payment').trigger('click')
+    await vi.waitFor(() => expect(view.text()).toContain('Order PILOT-ORDER has been received'))
+    expect(shopApi.resumeCheckout).toHaveBeenCalledExactlyOnceWith({ orderId: order.id })
+    expect(shopApi.placeOrder).not.toHaveBeenCalled()
+    view.unmount()
+  })
+})
+
+describe('Order delivery confirmation', () => {
+  const dispatched: ShopOrder = {
+    id: 'delivery-order',
+    reference: 'DELIVERY-ORDER',
+    status: 'dispatched',
+    paymentStatus: 'paid',
+    totalAmount: 7_800,
+    currency: 'NGN',
+    source: 'web',
+    createdAt: '2099-05-12T09:00:00Z',
+    lotCode: null,
+    traceabilityUrl: null,
+    deliveryDate: null,
+    deliverySlotId: null,
+    deliveryLabel: null,
+    deliveryStartTime: null,
+    deliveryEndTime: null,
+    deliveryVerification: { dispatch: null, customer: null },
+    items: [
+      { orderItemId: 'line-1', productId: 'plantain-1', productName: 'Plantain', quantity: 2, unit: 'kg', provenance: 'trovara_grown' },
+      { orderItemId: 'line-2', productId: 'tomato-1', productName: 'Tomatoes', quantity: 1, unit: 'kg', provenance: 'trovara_sourced' },
+    ],
+  }
+
+  async function openOrders(orders: ShopOrder[], attachTo?: HTMLElement) {
+    vi.mocked(shopApi.orders).mockResolvedValueOnce({ orders })
+    const view = await mountShop(attachTo)
+    await view.findAll('button').find((button) => button.text().startsWith('My orders'))!.trigger('click')
+    return view
+  }
+
+  beforeEach(() => vi.mocked(shopApi.confirmDelivery).mockReset())
+
+  it('confirms the entire order with a single Yes and can retry a failed request', async () => {
+    const customer = {
+      recordedAt: '2099-05-12T12:00:00.000Z',
+      items: [
+        { orderItemId: 'line-1', quantity: 2 },
+        { orderItemId: 'line-2', quantity: 1 },
+      ],
+    }
+    vi.mocked(shopApi.confirmDelivery).mockRejectedValueOnce(new Error('Connection lost. Try again.'))
+      .mockResolvedValueOnce({ deliveryVerification: { dispatch: null, customer } })
+    const view = await openOrders([dispatched], document.body)
+    expect(view.get('h4').text()).toBe('Have these items arrived?')
+    expect(view.find('article input[type="number"]').exists()).toBe(false)
+    const confirm = view.get('article section button')
+    expect(confirm.text()).toBe('Yes')
+    await confirm.trigger('click')
+    await flushPromises()
+    expect(view.get('[role="alert"]').text()).toBe('Connection lost. Try again.')
+    await confirm.trigger('click')
+    await flushPromises()
+    expect(shopApi.confirmDelivery).toHaveBeenLastCalledWith(dispatched.id)
+    expect(shopApi.confirmDelivery).toHaveBeenCalledTimes(2)
+    expect(view.get('h3').text()).toBe('dispatched')
+    expect(view.get('time').attributes('datetime')).toBe(customer.recordedAt)
+    expect(view.get('h4').text()).toBe('Delivery confirmed')
+    expect(document.activeElement).toBe(view.get('h4').element)
+    expect(view.findAll('button').some((control) => control.text() === 'Yes')).toBe(false)
+    view.unmount()
+  })
+
+  it('offers confirmation only for eligible orders with items', async () => {
+    const view = await openOrders([
+      { ...dispatched, id: 'pending', status: 'pending' },
+      { ...dispatched, id: 'old-api', deliveryVerification: undefined },
+      { ...dispatched, id: 'no-items', items: [] },
+      { ...dispatched, id: 'delivered', status: 'delivered' },
+    ])
+    const confirmations = view.findAll('button').filter((button) => button.text() === 'Yes')
+    expect(confirmations).toHaveLength(1)
+    expect(confirmations[0].element.closest('article')?.querySelector('h3')?.textContent).toBe('delivered')
+    expect(shopApi.confirmDelivery).not.toHaveBeenCalled()
+    view.unmount()
+  })
+
+  it('keeps a previously reported short delivery visible without treating it as fully confirmed', async () => {
+    const customer = {
+      recordedAt: '2099-05-12T12:00:00.000Z',
+      items: [{ orderItemId: 'line-1', quantity: 0 }, { orderItemId: 'line-2', quantity: 1 }],
+    }
+    const view = await openOrders([{ ...dispatched, deliveryVerification: { dispatch: null, customer } }])
+    expect(view.get('h4').text()).toBe('Delivery report recorded')
+    expect(view.text()).toContain('0 kg received')
+    expect(view.findAll('button').some((control) => control.text() === 'Yes')).toBe(false)
+    view.unmount()
+  })
+})
+
 describe('Shop landing', () => {
   it('lets a guest view the standard basket before adding it and sign in inside Shop', async () => {
     vi.mocked(shopApi.session).mockResolvedValueOnce({ csrfToken: 'test-csrf', account: null })
-    const wrapper = mount(AccountHomeView, { attachTo: document.body })
-    await flushPromises()
+    const wrapper = await mountShop(document.body)
 
     const findButton = (label: string) => wrapper.findAll('button').find((button) => button.text() === label)!
     await findButton('My orders').trigger('click')
@@ -124,8 +717,7 @@ describe('Shop landing', () => {
   it('offers product forecasts and waitlists when the public shop has no saleable products', async () => {
     vi.mocked(shopApi.session).mockResolvedValueOnce({ csrfToken: 'test-csrf', account: null })
     vi.mocked(shopApi.catalog).mockResolvedValueOnce({ farm: { name: 'Trovara Farm' }, deliverySlots: [], products: [] })
-    const wrapper = mount(AccountHomeView)
-    await flushPromises()
+    const wrapper = await mountShop()
 
     expect(wrapper.text()).toContain('No products are on sale right now')
     expect(wrapper.text()).not.toContain('View the Family Basket')
@@ -134,8 +726,7 @@ describe('Shop landing', () => {
   })
 
   it('makes a legacy account zero balance and missing welcome award explicit', async () => {
-    const wrapper = mount(AccountHomeView)
-    await flushPromises()
+    const wrapper = await mountShop()
 
     const creditsTab = wrapper
       .findAll('button')
@@ -155,8 +746,9 @@ describe('Shop landing', () => {
   })
 
   it('builds a configurable Family Basket and labels sourced food clearly', async () => {
-    const wrapper = mount(AccountHomeView)
-    await flushPromises()
+    const { account } = await shopApi.session()
+    vi.mocked(shopApi.me).mockResolvedValueOnce({ account: account!, channels: [{ channel: 'telegram', name: null }] })
+    const wrapper = await mountShop()
 
     expect(wrapper.text()).toContain('Family Basket')
     expect(wrapper.text()).toContain('Trovara grown · Traceable')
@@ -170,10 +762,12 @@ describe('Shop landing', () => {
 
     expect(wrapper.text()).toContain('2 kg included in your Family Basket and cannot be removed.')
     expect(wrapper.text()).toContain('1 kg included in your Family Basket and cannot be removed.')
-    expect(wrapper.text()).toContain('Standard Family Basket item')
-    expect(wrapper.text()).toContain(
-      'Saved to your account so your linked WhatsApp or Telegram bot can see it.',
+    const cart = await openCart(wrapper)
+    expect(cart.text()).toContain('Standard Family Basket item')
+    expect(cart.text()).toContain(
+      'Your linked WhatsApp or Telegram bot can use the basket saved to your account.',
     )
+    wrapper.unmount()
   })
 
   it('restores an unfinished account basket from Trovara OS', async () => {
@@ -185,21 +779,17 @@ describe('Shop landing', () => {
       },
     })
 
-    const wrapper = mount(AccountHomeView)
-    await flushPromises()
+    const wrapper = await mountShop()
 
-    expect(wrapper.text()).toContain('3 items')
-    expect(wrapper.text()).toContain('3 × kg')
-    expect(wrapper.text()).toContain(
-      'Saved to your account so your linked WhatsApp or Telegram bot can see it.',
-    )
+    const cart = await openCart(wrapper)
+    expect(cart.text()).toContain('3 items')
+    expect(cart.text()).toContain('3 kg')
 
     wrapper.unmount()
   })
 
   it('links the shop account through Telegram or the live WhatsApp bot', async () => {
-    const wrapper = mount(AccountHomeView)
-    await flushPromises()
+    const wrapper = await mountShop()
 
     const connectTab = wrapper
       .findAll('button')
@@ -225,6 +815,41 @@ describe('Shop landing', () => {
     )
 
     wrapper.unmount()
+  })
+
+  it('keeps staging chat linking manual and hides live links across Shop', async () => {
+    vi.stubEnv('VITE_SHOP_STAGING', 'true')
+    vi.stubEnv('VITE_TELEGRAM_CUSTOMER_BOT', 'ProductionBotExample')
+    vi.resetModules()
+    const StageHomeView = (await import('./AccountHomeView.vue')).default
+    const wrapper = mount(StageHomeView)
+    const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined)
+    const button = (label: string) => wrapper.findAll('button')
+      .find((candidate) => candidate.text().startsWith(label))!
+    const expectNoChatLinks = () => expect(wrapper.findAll('a[href^="https://wa.me/"], a[href^="https://t.me/"]')).toHaveLength(0)
+    try {
+      await vi.waitFor(() => expect(wrapper.text()).toContain('Shop products'))
+      expectNoChatLinks()
+      await openCart(wrapper)
+      expectNoChatLinks()
+      await closeCart(wrapper)
+      await button('Trovara Credits').trigger('click')
+      expectNoChatLinks()
+      await button('Connect chat').trigger('click')
+      expect(wrapper.text()).toContain('Connect staging Telegram')
+      expect(wrapper.text()).toContain('private chat with your dedicated staging Telegram bot')
+      await button('Create a secure link code').trigger('click')
+      await flushPromises()
+      expect(wrapper.text()).toContain('link ABC123')
+      expectNoChatLinks()
+      await button('Copy').trigger('click')
+      expect(copy).toHaveBeenCalledExactlyOnceWith('link ABC123')
+    } finally {
+      copy.mockRestore()
+      wrapper.unmount()
+      vi.unstubAllEnvs()
+      vi.resetModules()
+    }
   })
 })
 
@@ -264,8 +889,7 @@ describe('delivery windows and Family Basket checkout', () => {
   it('shows the earliest scheduled window to guests and omits closed dates', async () => {
     vi.mocked(shopApi.catalog).mockResolvedValueOnce(await scheduledCatalog())
     vi.mocked(shopApi.session).mockResolvedValueOnce({ csrfToken: 'test-csrf', account: null })
-    const wrapper = mount(AccountHomeView)
-    await flushPromises()
+    const wrapper = await mountShop()
 
     expect(wrapper.get('section').text()).toContain('Next scheduled delivery')
     expect(wrapper.get('section').text()).toMatch(/16 May 2099.*07:00–08:30 WAT/)
@@ -277,11 +901,10 @@ describe('delivery windows and Family Basket checkout', () => {
 
   it('uses the same scheduled default at checkout and submits the Family Basket intent', async () => {
     vi.mocked(shopApi.catalog).mockResolvedValueOnce(await scheduledCatalog())
-    const wrapper = mount(AccountHomeView)
-    await flushPromises()
+    const wrapper = await mountShop()
 
     await button(wrapper, 'Build my Family Basket').trigger('click')
-    await button(wrapper, 'Continue to checkout').trigger('click')
+    await startCheckout(wrapper)
     expect(wrapper.get<HTMLInputElement>('input[type="date"]').element.value).toBe('2099-05-16')
     const window = wrapper.get('select').element
     expect(window.value).toBe('soonest')
@@ -298,11 +921,10 @@ describe('delivery windows and Family Basket checkout', () => {
   })
 
   it('keeps legacy checkout usable without advertising a guessed delivery date', async () => {
-    const wrapper = mount(AccountHomeView)
-    await flushPromises()
+    const wrapper = await mountShop()
     expect(wrapper.text()).not.toContain('Next scheduled delivery')
     await button(wrapper, 'Build my Family Basket').trigger('click')
-    await button(wrapper, 'Continue to checkout').trigger('click')
+    await startCheckout(wrapper)
     expect(wrapper.get('select').element.value).toBe('slot-1')
     expect(wrapper.get<HTMLInputElement>('input[type="date"]').element.value).toMatch(/^\d{4}-\d{2}-\d{2}$/)
     wrapper.unmount()
@@ -316,10 +938,10 @@ describe('delivery windows and Family Basket checkout', () => {
         updatedAt: '2026-08-21T12:00:00.000Z',
       },
     })
-    const wrapper = mount(AccountHomeView)
-    await flushPromises()
+    const wrapper = await mountShop()
 
-    expect(wrapper.text()).toContain('1 items')
+    await openCart(wrapper)
+    expect(wrapper.text()).toContain('1 item')
     expect(button(wrapper, 'Continue to checkout').element.disabled).toBe(true)
     await button(wrapper, 'Update Family Basket').trigger('click')
     expect(wrapper.text()).toContain('3 items')
@@ -340,10 +962,9 @@ describe('delivery windows and Family Basket checkout', () => {
     vi.mocked(shopApi.placeOrder).mockRejectedValueOnce(new ShopApiError(
       'Family Basket contents changed.', 409, false, false, 'family_basket_changed',
     ))
-    const wrapper = mount(AccountHomeView)
-    await flushPromises()
+    const wrapper = await mountShop()
     await button(wrapper, 'Build my Family Basket').trigger('click')
-    await button(wrapper, 'Continue to checkout').trigger('click')
+    await startCheckout(wrapper)
     await submitCheckout(wrapper)
 
     expect(wrapper.get('[role="alert"]').text()).toBe('Family Basket contents changed.')
@@ -365,18 +986,201 @@ describe('delivery windows and Family Basket checkout', () => {
       familyBasketAvailable: false,
       products: catalog.products.slice(0, 1),
     })
-    const wrapper = mount(AccountHomeView)
-    await flushPromises()
+    const wrapper = await mountShop()
 
     expect(wrapper.find('#family-basket').exists()).toBe(false)
     expect(wrapper.text()).toContain('Browse available products')
-    await button(wrapper, 'Add to basket').trigger('click')
-    await button(wrapper, 'Continue to checkout').trigger('click')
+    await button(wrapper, 'Add to cart').trigger('click')
+    await startCheckout(wrapper)
     await submitCheckout(wrapper)
     expect(shopApi.placeOrder).toHaveBeenLastCalledWith(expect.objectContaining({
       familyBasketActive: false,
       items: [{ productId: 'plantain-1', quantity: 1 }],
     }))
     wrapper.unmount()
+  })
+})
+
+describe('guest basket handoff', () => {
+  const account = { id: 'verified-account', email: 'customer@example.com', name: 'Customer', phone: null }
+  const familyItems = [{ productId: 'plantain-1', quantity: 2 }, { productId: 'tomato-1', quantity: 1 }]
+  const savedBasket = {
+    items: [{ productId: 'tomato-1', quantity: 4 }],
+    familyBasketActive: false,
+    updatedAt: '2026-11-01T12:00:00.000Z',
+  }
+
+  const button = (view: ReturnType<typeof mount>, label: string) =>
+    view.findAll('button').find((candidate) => candidate.text() === label)!
+
+  async function openGuestShop() {
+    vi.mocked(shopApi.session).mockResolvedValueOnce({ csrfToken: 'test-csrf', account: null })
+    return mountShop()
+  }
+
+  async function signIn(view: ReturnType<typeof mount>) {
+    vi.mocked(shopApi.login).mockResolvedValueOnce({ csrfToken: 'test-csrf', account })
+    await view.get('input[type="email"]').setValue(account.email)
+    await view.get('input[type="password"]').setValue('synthetic-password')
+    await view.get('#shop-account form').trigger('submit')
+    await vi.waitFor(() => expect(button(view, 'Sign out').element.disabled).toBe(false))
+  }
+
+  beforeEach(() => {
+    localStorage.clear()
+    vi.mocked(shopApi.saveBasket).mockClear()
+  })
+  afterEach(() => {
+    localStorage.clear()
+    window.history.replaceState({}, '', window.location.pathname)
+  })
+
+  it('restores a guest Family Basket on the verification return and saves it after login', async () => {
+    const original = await openGuestShop()
+    await button(original, 'Build my Family Basket').trigger('click')
+    expect(readGuestBasket()).toMatchObject({ items: familyItems, familyBasketActive: true })
+    expect(shopApi.saveBasket).not.toHaveBeenCalled()
+    original.unmount()
+
+    window.history.replaceState({}, '', '/#shop-account')
+    const returned = await openGuestShop()
+    expect(returned.get('#shop-account-heading').text()).toBe('Sign in to Trovara Shop')
+    expect((await openCart(returned)).text()).toContain('3 items')
+    await closeCart(returned)
+    await signIn(returned)
+    expect(shopApi.saveBasket).toHaveBeenCalledExactlyOnceWith({ items: familyItems, familyBasketActive: true })
+    expect(readGuestBasket()).toBeNull()
+    await openCart(returned)
+    expect(button(returned, 'Continue to checkout').element.disabled).toBe(false)
+    returned.unmount()
+  })
+
+  it('protects a different saved account basket until the customer chooses', async () => {
+    const view = await openGuestShop()
+    await button(view, 'Build my Family Basket').trigger('click')
+    await startCheckout(view)
+    vi.mocked(shopApi.basket).mockResolvedValueOnce({ basket: savedBasket })
+    await signIn(view)
+
+    await openCart(view)
+    expect(view.text()).toContain('You have a different basket saved to your account')
+    expect(button(view, 'Continue to checkout').element.disabled).toBe(true)
+    expect(shopApi.saveBasket).not.toHaveBeenCalled()
+    await button(view, 'Use saved account basket').trigger('click')
+    expect(view.get('#shop-cart').text()).toContain('4 items')
+    expect(view.get('#shop-cart').text()).not.toContain('Standard Family Basket item')
+    expect(shopApi.saveBasket).not.toHaveBeenCalled()
+    expect(readGuestBasket()).toBeNull()
+
+    await closeCart(view)
+    await button(view, 'Sign out').trigger('click')
+    await flushPromises()
+    expect(view.get('button[aria-controls="shop-cart"]').attributes('aria-label')).toBe('Cart, 0 items')
+    view.unmount()
+  })
+
+  it('keeps the device draft if the chosen handoff fails, and resumes on retry', async () => {
+    const view = await openGuestShop()
+    await button(view, 'Build my Family Basket').trigger('click')
+    await startCheckout(view)
+    vi.mocked(shopApi.basket).mockResolvedValueOnce({ basket: savedBasket })
+    vi.mocked(shopApi.saveBasket).mockRejectedValueOnce(new Error('Temporary failure'))
+    await signIn(view)
+    await openCart(view)
+    await button(view, 'Use this device’s basket').trigger('click')
+    await flushPromises()
+
+    expect(view.get('#shop-cart').text()).toContain('We couldn’t save your basket to your account')
+    expect(readGuestBasket()).toMatchObject({ items: familyItems, familyBasketActive: true })
+    await button(view, 'Retry saving basket').trigger('click')
+    await flushPromises()
+    expect(shopApi.saveBasket).toHaveBeenLastCalledWith({ items: familyItems, familyBasketActive: true })
+    expect(readGuestBasket()).toBeNull()
+    view.unmount()
+  })
+
+  it('keeps the account basket safe when reading it fails at sign-in', async () => {
+    const view = await openGuestShop()
+    await button(view, 'Build my Family Basket').trigger('click')
+    await startCheckout(view)
+    vi.mocked(shopApi.basket)
+      .mockRejectedValueOnce(new Error('Temporary failure'))
+      .mockResolvedValueOnce({ basket: savedBasket })
+    await signIn(view)
+    await openCart(view)
+    expect(view.get('#shop-cart').text()).toContain('We couldn’t check your saved account basket')
+    expect(shopApi.saveBasket).not.toHaveBeenCalled()
+
+    await button(view, 'Try again').trigger('click')
+    await flushPromises()
+    expect(button(view, 'Use saved account basket').exists()).toBe(true)
+    expect(shopApi.saveBasket).not.toHaveBeenCalled()
+    view.unmount()
+  })
+
+  it('keeps unavailable items in the guest draft until the customer reviews it', async () => {
+    const original = await openGuestShop()
+    await button(original, 'Build my Family Basket').trigger('click')
+    original.unmount()
+
+    const catalogue = await shopApi.catalog()
+    vi.mocked(shopApi.catalog).mockResolvedValueOnce({
+      ...catalogue,
+      familyBasketAvailable: false,
+      products: catalogue.products.slice(0, 1),
+    })
+    const view = await openGuestShop()
+    await button(view, 'I have an account').trigger('click')
+    await signIn(view)
+    await openCart(view)
+    expect(view.get('#shop-cart').text()).toContain('Some items from your basket are currently unavailable')
+    expect(button(view, 'Continue to checkout').element.disabled).toBe(true)
+    expect(readGuestBasket()).toMatchObject({ items: familyItems, familyBasketActive: true })
+    expect(shopApi.saveBasket).not.toHaveBeenCalled()
+
+    await button(view, 'Keep available items').trigger('click')
+    await button(view, 'Keep individual products').trigger('click')
+    await closeCart(view)
+    await button(view, 'Sign out').trigger('click')
+    await flushPromises()
+    expect(shopApi.saveBasket).toHaveBeenCalledExactlyOnceWith({
+      items: [familyItems[0]],
+      familyBasketActive: false,
+    })
+    expect(view.get('button[aria-controls="shop-cart"]').attributes('aria-label')).toBe('Cart, 0 items')
+    expect(readGuestBasket()).toBeNull()
+    view.unmount()
+  })
+
+  it('clears an expired account’s basket and orders before guest edits', async () => {
+    vi.mocked(shopApi.basket).mockResolvedValueOnce({ basket: savedBasket })
+    vi.mocked(shopApi.orders).mockRejectedValueOnce(new Error('Account refresh unavailable'))
+    const view = await mountShop()
+    expect((await openCart(view)).text()).toContain('4 items')
+
+    await closeCart(view)
+    vi.mocked(shopApi.session).mockResolvedValueOnce({ csrfToken: 'test-csrf', account: null })
+    await button(view, 'Check again').trigger('click')
+    await flushPromises()
+    expect(view.get('button[aria-controls="shop-cart"]').attributes('aria-label')).toBe('Cart, 0 items')
+    await button(view, 'Add to cart').trigger('click')
+    expect(readGuestBasket()).toMatchObject({ items: [{ productId: 'plantain-1', quantity: 1 }] })
+    expect(shopApi.saveBasket).not.toHaveBeenCalled()
+    view.unmount()
+  })
+
+  it('confirms an accepted order even if reloading My orders fails', async () => {
+    const view = await mountShop()
+    await button(view, 'Build my Family Basket').trigger('click')
+    await startCheckout(view)
+    await view.get('textarea').setValue('Synthetic delivery address')
+    vi.mocked(shopApi.orders).mockRejectedValueOnce(new Error('Order refresh unavailable'))
+    await view.get('textarea').element.form?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    await flushPromises()
+
+    expect(view.text()).toContain('Order TEST-ORDER has been received')
+    expect(view.text()).toContain('Refresh the page if it does not appear in My orders')
+    expect(view.text()).not.toContain('Complete your order')
+    view.unmount()
   })
 })

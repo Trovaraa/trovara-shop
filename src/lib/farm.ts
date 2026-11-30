@@ -14,5 +14,6 @@ export function productImage(name: string): string | null {
   if (lower.includes('chicken') || lower.includes('poultry')) {
     return `${FARM_ORIGIN}/images/products/pasture-raised-chicken.jpg`
   }
+  if (lower.includes('tomato')) return '/images/products/trovara-fresh-tomatoes.webp'
   return null
 }
