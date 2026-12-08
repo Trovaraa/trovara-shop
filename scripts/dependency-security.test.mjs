@@ -54,13 +54,20 @@ test('Happy DOM includes the complete ESM alias injection fix', () => {
   for (const version of versions('happy-dom')) assert.ok(atLeast(version, '21.0.4'), version)
 })
 
+test('December command spawning and WebSocket patches are retained', () => {
+  for (const [name, minimum] of [['cross-spawn', '7.1.1'], ['ws', '8.23.0']]) {
+    assert.ok(versions(name).length > 0)
+    for (const version of versions(name)) assert.ok(atLeast(version, minimum), `${name}@${version}`)
+  }
+})
+
 test('glob cancellation and minimatch preprocessing include November DoS fixes', () => {
   assert.ok(versions('glob').length > 0)
   for (const version of versions('glob')) assert.ok(atLeast(version, '14.0.2'), version)
   assert.ok(versions('minimatch').length > 0)
   for (const version of versions('minimatch')) {
-    // The new advisory affects majors 7-10; ESLint's separate major 3 API is unaffected.
-    if (Number(version.split('.')[0]) >= 7) assert.ok(atLeast(version, '11.0.1'), version)
+    // ESLint's separate major 3 API is unaffected by these advisories.
+    if (Number(version.split('.')[0]) >= 7) assert.ok(atLeast(version, '11.0.10'), version)
   }
 })
 
