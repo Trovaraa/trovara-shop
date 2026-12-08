@@ -4,6 +4,7 @@ interface ImportMetaEnv {
   readonly VITE_TELEGRAM_CUSTOMER_BOT?: string
   readonly VITE_PUBLIC_MARKETING_URL?: string
   readonly VITE_SHOP_API_URL?: string
+  readonly VITE_SHOP_STAGING?: string
 }
 
 interface ImportMeta {
