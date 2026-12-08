@@ -37,12 +37,72 @@ export type ShopDeliverySlot = {
   sortOrder?: number
 }
 
+export type ShopDeliveryArea = {
+  id: string
+  label: string
+  state?: string | null
+  location?: string | null
+  estimatedDeliveryFeeKobo?: number
+}
+
 export type ShopCatalog = {
   products: ShopProduct[]
   deliverySlots: ShopDeliverySlot[]
   deliveryTimeZone?: 'Africa/Lagos'
   familyBasketAvailable?: boolean
+  checkoutPilot?: { enabled: boolean; areas: ShopDeliveryArea[] }
   farm: { name: string }
+}
+
+export type CheckoutQuoteInput = {
+  items: { productId: string; quantity: number }[]
+  familyBasketActive: boolean
+  deliveryAreaId: string
+  deliverySlotId: string
+  deliveryDate: string
+  recurringOrderId?: string
+}
+
+export type ShopCheckoutQuote = {
+  version: string
+  expiresAt: string
+  items: {
+    productId: string
+    name: string
+    unit: string
+    quantity: number
+    unitPriceKobo: number
+    lineTotalKobo: number
+  }[]
+  subtotalKobo: number
+  deliveryFeeKobo: number
+  totalKobo: number
+  currency: 'NGN'
+  deliveryAreaId: string
+  deliveryAreaLabel: string
+  deliverySlotId: string
+  deliverySlotLabel: string
+  deliveryDate: string
+  deliveryStartTime: string
+  deliveryEndTime: string
+}
+
+export type ShopCheckoutOrderInput = Omit<CheckoutQuoteInput, 'deliveryAreaId' | 'deliverySlotId' | 'deliveryDate'> & {
+  address: string
+  phone?: string
+  deliveryAreaId?: string
+  deliverySlotId?: string
+  deliveryDate?: string
+  recurrenceFrequency?: 'weekly' | 'fortnightly' | 'monthly'
+  quoteVersion?: string
+  idempotencyKey?: string
+}
+
+export type ShopCheckoutOrder = {
+  orderId?: string
+  reference: string
+  paymentState?: 'ready' | 'pending' | 'paid' | 'not_required' | 'cancelled'
+  payment?: { authorizationUrl: string; amountKobo: number }
 }
 
 export type ShopRecurringOrder = {
@@ -68,7 +128,7 @@ export type ShopDraftBasket = {
   updatedAt: string | null
 }
 
-type ShopDeliveryReport = {
+export type ShopDeliveryReport = {
   recordedAt: string
   items: { orderItemId: string; quantity: number }[]
 }
@@ -84,6 +144,9 @@ export type ShopOrder = {
   status: string
   paymentStatus: string
   totalAmount: number
+  deliveryFeeKobo?: number | null
+  checkoutTotalKobo?: number | null
+  deliveryAreaLabel?: string | null
   currency: string
   source: string
   createdAt: string
@@ -138,22 +201,45 @@ export class ShopApiError extends Error {
   needsVerification: boolean
   needsSignIn: boolean
   code?: string
+  quote?: ShopCheckoutQuote
+  orderId?: string
+  reference?: string
 
-  constructor(message: string, status: number, needsVerification = false, needsSignIn = false, code?: string) {
+  constructor(
+    message: string, status: number, needsVerification = false, needsSignIn = false,
+    code?: string, quote?: ShopCheckoutQuote, orderId?: string, reference?: string,
+  ) {
     super(message)
     this.name = 'ShopApiError'
     this.status = status
     this.needsVerification = needsVerification
     this.needsSignIn = needsSignIn
     this.code = code
+    this.quote = quote
+    this.orderId = orderId
+    this.reference = reference
   }
+}
+
+function shopCsrfToken(path: string) {
+  const url = new URL(`${SHOP_API_BASE}${path}`, window.location.href)
+  if (url.origin === window.location.origin) {
+    const cookie = document.cookie.split(';').map((entry) => entry.trim())
+      .find((entry) => entry.startsWith('trovara_shop_csrf='))
+    const value = cookie?.slice('trovara_shop_csrf='.length)
+    if (value) return value
+  }
+  return csrfToken
 }
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const method = (init.method || 'GET').toUpperCase()
   const headers = new Headers(init.headers)
   if (init.body) headers.set('Content-Type', 'application/json')
-  if (!['GET', 'HEAD'].includes(method) && csrfToken) headers.set('X-CSRF-Token', csrfToken)
+  if (!['GET', 'HEAD'].includes(method)) {
+    const token = shopCsrfToken(path)
+    if (token) headers.set('X-CSRF-Token', token)
+  }
   let response: Response
   try {
     response = await fetch(`${SHOP_API_BASE}${path}`, {
@@ -163,13 +249,16 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     })
   } catch {
     throw new ShopApiError(
-      'Account services are temporarily offline. Your account and basket were not changed. Please try again.',
+      'The connection to account services was interrupted. Check your connection and try again.',
       0,
     )
   }
   const data = (await response.json().catch(() => ({}))) as T & {
     error?: string
     code?: string
+    quote?: ShopCheckoutQuote
+    orderId?: string
+    reference?: string
     csrfToken?: string
     needsVerification?: boolean
     needsSignIn?: boolean
@@ -187,6 +276,9 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
       data.needsVerification === true,
       data.needsSignIn === true,
       typeof data.code === 'string' ? data.code : undefined,
+      data.quote,
+      typeof data.orderId === 'string' ? data.orderId : undefined,
+      typeof data.reference === 'string' ? data.reference : undefined,
     )
   }
   return data
@@ -224,20 +316,15 @@ export const shopApi = {
     request<{ ok: boolean }>(`/recurring-orders/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   linkCode: () =>
     request<{ code: string; expiresAt: string; instruction: string }>('/link-code', { method: 'POST' }),
-  placeOrder: (body: {
-    items: { productId: string; quantity: number }[]
-    familyBasketActive: boolean
-    address: string
-    phone?: string
-    deliverySlotId?: string
-    deliveryDate?: string
-    recurrenceFrequency?: 'weekly' | 'fortnightly' | 'monthly'
-    recurringOrderId?: string
-  }) =>
-    request<{ reference: string; payment?: { authorizationUrl: string; amountKobo: number } }>(
-      '/orders',
-      { method: 'POST', body: JSON.stringify(body) },
-    ),
+  quoteCheckout: (body: CheckoutQuoteInput) =>
+    request<{ quote: ShopCheckoutQuote }>('/checkout/quote', { method: 'POST', body: JSON.stringify(body) }),
+  placeOrder: (body: ShopCheckoutOrderInput) =>
+    request<ShopCheckoutOrder>('/orders', { method: 'POST', body: JSON.stringify(body) }),
+  resumeCheckout: (attempt: { idempotencyKey: string } | { orderId: string }) =>
+    request<ShopCheckoutOrder>('/orders/resume', {
+      method: 'POST',
+      body: JSON.stringify(attempt),
+    }),
   forgotPassword: (body: { email: string }) =>
     request<{ message: string }>('/forgot-password', {
       method: 'POST',

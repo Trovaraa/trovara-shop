@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { isAllowedPaystackCheckoutUrl, shopApi } from './shop'
 
 describe('Paystack checkout destination', () => {
@@ -16,25 +16,57 @@ describe('Paystack checkout destination', () => {
   })
 })
 
-describe('Order delivery receipt API', () => {
-  it('posts the Yes confirmation using the signed-in Shop request', async () => {
-    const deliveryVerification = {
-      dispatch: null,
-      customer: { recordedAt: '2099-05-12T12:00:00Z', items: [{ orderItemId: 'line-1', quantity: 2 }] },
-    }
+describe('Shop CSRF token refresh', () => {
+  afterEach(() => {
+    document.cookie = 'trovara_shop_csrf=; Max-Age=0; Path=/'
+    vi.unstubAllEnvs()
+    vi.unstubAllGlobals()
+  })
+
+  it('uses the current same-origin cookie after another tab rotates the session token', async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ csrfToken: 'cached-response-token' }))
+      .mockResolvedValueOnce(Response.json({ basket: {} }))
+    vi.stubGlobal('fetch', fetchMock)
+    await shopApi.session()
+    document.cookie = 'trovara_shop_csrf=current-cookie-token; Path=/'
+    await shopApi.saveBasket({ items: [], familyBasketActive: false })
+
+    const headers = new Headers(fetchMock.mock.calls[1]?.[1]?.headers)
+    expect(headers.get('X-CSRF-Token')).toBe('current-cookie-token')
+  })
+
+  it('posts a yes confirmation with the shop session and CSRF token', async () => {
+    const items = [{ orderItemId: 'line-1', quantity: 2 }]
+    const deliveryVerification = { dispatch: null, customer: { recordedAt: '2099-05-12T12:00:00Z', items } }
     const fetchMock = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(Response.json({ csrfToken: 'delivery-token' }))
       .mockResolvedValueOnce(Response.json({ deliveryVerification }))
     vi.stubGlobal('fetch', fetchMock)
-    try {
-      await shopApi.session()
-      await expect(shopApi.confirmDelivery('order-1')).resolves.toEqual({ deliveryVerification })
-      const [path, options] = fetchMock.mock.calls[1]
-      expect(String(path)).toMatch(/\/orders\/order-1\/delivery-receipt$/)
-      expect(options).toMatchObject({ method: 'POST', credentials: 'include', body: JSON.stringify({ confirmed: true }) })
-      expect(new Headers(options?.headers).get('X-CSRF-Token')).toBe('delivery-token')
-    } finally {
-      vi.unstubAllGlobals()
-    }
+    document.cookie = 'trovara_shop_csrf=delivery-token; Path=/'
+    await shopApi.session()
+
+    await expect(shopApi.confirmDelivery('order-1')).resolves.toEqual({ deliveryVerification })
+    const [path, options] = fetchMock.mock.calls[1]
+    expect(String(path)).toMatch(/\/orders\/order-1\/delivery-receipt$/)
+    expect(options).toMatchObject({ method: 'POST', credentials: 'include', body: JSON.stringify({ confirmed: true }) })
+    expect(new Headers(options?.headers).get('X-CSRF-Token')).toBe('delivery-token')
+  })
+
+  it('does not send the same-origin cookie token to a separately configured API', async () => {
+    vi.stubEnv('VITE_SHOP_API_URL', 'https://api.example.test/shop')
+    vi.resetModules()
+    const { shopApi: separateApi } = await import('./shop')
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ csrfToken: 'separate-api-token' }))
+      .mockResolvedValueOnce(Response.json({ basket: {} }))
+    vi.stubGlobal('fetch', fetchMock)
+    document.cookie = 'trovara_shop_csrf=only-for-this-origin; Path=/'
+    await separateApi.session()
+    await separateApi.saveBasket({ items: [], familyBasketActive: false })
+
+    expect(fetchMock.mock.calls[1]?.[0]).toBe('https://api.example.test/shop/basket')
+    const headers = new Headers(fetchMock.mock.calls[1]?.[1]?.headers)
+    expect(headers.get('X-CSRF-Token')).toBe('separate-api-token')
   })
 })
