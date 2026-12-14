@@ -2,8 +2,8 @@ export type ThemeMode = 'dark' | 'light'
 
 export const THEME_STORAGE_KEY = 'trovara_shop_theme'
 
-/** Match Trovara OS: dark is the default look. */
-export const DEFAULT_THEME: ThemeMode = 'dark'
+/** Use the farm website's light palette until the visitor chooses a theme. */
+export const DEFAULT_THEME: ThemeMode = 'light'
 
 export function isThemeMode(value: unknown): value is ThemeMode {
   return value === 'dark' || value === 'light'
@@ -25,7 +25,7 @@ export function applyTheme(mode: ThemeMode): void {
   root.classList.toggle('light', mode === 'light')
   root.style.colorScheme = mode
   const meta = document.querySelector('meta[name="theme-color"]')
-  if (meta) meta.setAttribute('content', mode === 'light' ? '#eef3f0' : '#1f6b42')
+  if (meta) meta.setAttribute('content', mode === 'light' ? '#fcf8ee' : '#0f1612')
 }
 
 export function persistTheme(mode: ThemeMode): void {
@@ -42,11 +42,11 @@ export function setTheme(mode: ThemeMode): void {
 }
 
 export function toggleTheme(): ThemeMode {
-  const next: ThemeMode = document.documentElement.classList.contains('light') ? 'dark' : 'light'
+  const next: ThemeMode = getActiveTheme() === 'light' ? 'dark' : 'light'
   setTheme(next)
   return next
 }
 
 export function getActiveTheme(): ThemeMode {
-  return document.documentElement.classList.contains('light') ? 'light' : 'dark'
+  return document.documentElement.classList.contains('dark') ? 'dark' : 'light'
 }

@@ -5,198 +5,119 @@
 @custom-variant dark (&:is(.dark *));
 
 @theme {
-  --color-farm-green: #2d9960;
-  --color-farm-green-dark: #1f6b42;
-  --color-farm-gold: #e8a427;
+  --font-sans: Inter, system-ui, sans-serif;
+  --font-display: Georgia, 'Times New Roman', serif;
+  --color-action: #1a6b3c;
+  --color-action-hover: #145330;
 }
 
-/*
-  The default border color has changed to `currentcolor` in Tailwind CSS v4,
-  so we've added these compatibility styles to make sure everything still
-  looks the same as it did with Tailwind CSS v3.
+@theme inline {
+  --color-paper: var(--tv-canvas);
+  --color-ink: var(--tv-ink);
+  --color-leaf: var(--tv-leaf);
+  --color-note: var(--tv-note);
+  --color-surface: var(--tv-surface);
+  --color-muted: var(--tv-muted);
+  --color-rule: var(--tv-rule);
+  --color-field: var(--tv-field);
+  --color-error: var(--tv-error);
+}
 
-  If we ever want to remove these styles, we need to add an explicit border
-  color utility to any element that depends on these defaults.
-*/
 @layer base {
-  *,
-  ::after,
-  ::before,
-  ::backdrop,
-  ::file-selector-button {
-    border-color: var(--color-gray-200, currentcolor);
+  :root {
+    color-scheme: light;
+    --tv-canvas: #fcf8ee;
+    --tv-ink: #153a29;
+    --tv-leaf: #286044;
+    --tv-note: #4a5a50;
+    --tv-surface: #fffdf7;
+    --tv-muted: #eef0e5;
+    --tv-rule: #153a2930;
+    --tv-field: #758579;
+    --tv-error: #9c2c22;
   }
-  input::placeholder,
-  textarea::placeholder {
-    color: var(--color-gray-400);
-    opacity: 1;
+
+  html.dark {
+    color-scheme: dark;
+    --tv-canvas: #0f1612;
+    --tv-ink: #f5f2e7;
+    --tv-leaf: #abd3a7;
+    --tv-note: #c1ccbf;
+    --tv-surface: #15201b;
+    --tv-muted: #1d3024;
+    --tv-rule: #eef2ee38;
+    --tv-field: #8c9c90;
+    --tv-error: #ffb4a9;
   }
-  button:not(:disabled),
-  [role='button']:not(:disabled) {
-    cursor: pointer;
+
+  html { scroll-padding-top: 5rem; }
+  body {
+    background-color: var(--tv-canvas);
+    color: var(--tv-ink);
+    font-family: var(--font-sans);
+    -webkit-text-size-adjust: 100%;
+    overflow-wrap: anywhere;
   }
-  dialog {
-    margin: auto;
+
+  *, ::before, ::after { border-color: var(--tv-rule); }
+  button:not(:disabled), [role='button']:not(:disabled) { cursor: pointer; }
+  button:disabled { cursor: not-allowed; }
+  button, a { text-underline-offset: .26em; }
+  :focus-visible { outline: 2px solid var(--tv-leaf); outline-offset: 4px; }
+  :where(h1, h2, h3, section)[tabindex="-1"] { scroll-margin-block: 1.25rem; }
+  :where(input, textarea, select) { accent-color: var(--tv-leaf); }
+  ::placeholder { color: var(--tv-note); opacity: 1; }
+  dialog { margin: auto; }
+  @media (prefers-reduced-motion: reduce) {
+    *, ::before, ::after {
+      scroll-behavior: auto !important;
+      transition-duration: .01ms !important;
+      animation-duration: .01ms !important;
+      animation-iteration-count: 1 !important;
+    }
   }
 }
 
-:root,
-html.dark {
-  color-scheme: dark;
-  --os-canvas: #07140f;
-  --os-canvas-mid: #07110e;
-  --os-canvas-end: #0b1712;
-  --os-shell: #10221a;
-  --os-shell-muted: #213b30;
-  --os-border: rgba(255, 255, 255, 0.1);
-  --os-wash: rgba(45, 153, 96, 0.1);
-  --os-fg: #f8fafc;
-  --os-fg-muted: #94a3b8;
+@utility wrap {
+  @apply mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-8;
 }
 
-html.light {
-  color-scheme: light;
-  --os-canvas: #f3f6f4;
-  --os-canvas-mid: #eef3f0;
-  --os-canvas-end: #e8efe9;
-  --os-shell: #ffffff;
-  --os-shell-muted: #e2ebe5;
-  --os-border: rgba(15, 23, 42, 0.1);
-  --os-wash: rgba(45, 153, 96, 0.12);
-  --os-fg: #0f172a;
-  --os-fg-muted: #475569;
+@utility farm-title {
+  font-family: var(--font-display);
+  font-weight: normal;
+  letter-spacing: -.04em;
+  line-height: 1.06;
+  text-wrap: balance;
 }
 
-html {
-  overflow-x: hidden;
-  -webkit-text-size-adjust: 100%;
-  width: 100%;
+@utility nav-link {
+  @apply inline-flex min-h-11 items-center text-sm font-medium hover:underline;
 }
 
-body {
-  font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;
-  overflow-x: hidden;
-  width: 100%;
-  max-width: 100vw;
-  background-color: var(--os-canvas);
-  color: #e2e8f0;
+@utility shop-field {
+  @apply mt-2 min-h-12 w-full rounded-sm border border-field bg-surface px-4 text-base font-normal text-ink focus:border-leaf;
 }
 
-html.light body {
-  color: var(--os-fg);
+@utility shop-panel {
+  @apply rounded-sm border border-rule bg-surface p-5 sm:p-7;
 }
 
-.text-os-fg {
-  color: var(--os-fg);
+@utility account-page {
+  @apply mx-auto mt-12 max-w-lg md:mt-20;
 }
 
-.text-os-fg-muted {
-  color: var(--os-fg-muted);
+@utility primary {
+  @apply inline-flex min-h-11 items-center justify-center rounded-sm bg-action px-5 py-3 text-sm font-semibold text-white hover:bg-action-hover disabled:opacity-50;
 }
 
-#app {
-  overflow-x: hidden;
-  width: 100%;
-  max-width: 100vw;
+.skip-link {
+  position: absolute;
+  top: .5rem;
+  left: .5rem;
+  z-index: 60;
+  padding: .6rem 1rem;
+  background: var(--tv-surface);
 }
-
-html.light .bg-slate-950,
-html.light .bg-slate-950\/80,
-html.light .bg-slate-950\/70,
-html.light .bg-slate-950\/60,
-html.light .bg-slate-950\/50,
-html.light .bg-slate-950\/40 {
-  background-color: #f1f5f3 !important;
-}
-html.light .bg-slate-900,
-html.light .bg-slate-900\/90,
-html.light .bg-slate-900\/80,
-html.light .bg-slate-900\/70,
-html.light .bg-slate-900\/60,
-html.light .bg-slate-900\/50 {
-  background-color: #ffffff !important;
-}
-html.light .bg-slate-800,
-html.light .bg-slate-800\/90,
-html.light .bg-slate-800\/80,
-html.light .bg-slate-800\/60,
-html.light .bg-slate-800\/50,
-html.light .bg-slate-800\/40 {
-  background-color: #eef2f0 !important;
-}
-html.light .bg-slate-700,
-html.light .bg-slate-700\/90,
-html.light .bg-slate-700\/80,
-html.light .bg-slate-700\/60 {
-  background-color: #e2e8e4 !important;
-}
-
-html.light .bg-\[\#07140f\] {
-  background-color: var(--os-canvas) !important;
-}
-html.light .bg-\[\#10221a\],
-html.light .bg-\[\#10221a\]\/95 {
-  background-color: var(--os-shell) !important;
-}
-
-html.light body :where(.text-white) {
-  color: var(--os-fg) !important;
-}
-html.light .text-slate-100,
-html.light .text-slate-200 {
-  color: #0f172a !important;
-}
-html.light .text-slate-300 {
-  color: #1e293b !important;
-}
-html.light .text-slate-400 {
-  color: #334155 !important;
-}
-html.light .text-slate-500 {
-  color: #475569 !important;
-}
-
-html.light .text-farm-gold {
-  color: #a16207 !important;
-}
-
-html.light .border-slate-800,
-html.light .border-slate-800\/50,
-html.light .border-slate-700 {
-  border-color: #d8e0db !important;
-}
-
-html.light body
-  :where(.bg-farm-green, .bg-farm-green-dark) {
-  color: #fff;
-}
-html.light body
-  :where(.bg-farm-green, .bg-farm-green-dark).text-white,
-html.light body
-  :where(.bg-farm-green, .bg-farm-green-dark)
-  :where(.text-white) {
-  color: #fff !important;
-}
-
-/* Branded balance cards stay dark in both themes, so their copy must not be
-   recoloured by the broad light-theme text utilities above. */
-.credit-balance-card .credit-balance-on-dark,
-html.light body .credit-balance-card .credit-balance-on-dark {
-  color: #fff !important;
-}
-
-.credit-balance-card .credit-balance-muted,
-html.light body .credit-balance-card .credit-balance-muted {
-  color: #cbd5e1 !important;
-}
-
-html.light .from-slate-950 {
-  --tw-gradient-from: #eef3f0 var(--tw-gradient-from-position) !important;
-  --tw-gradient-to: rgb(238 243 240 / 0) var(--tw-gradient-to-position) !important;
-  --tw-gradient-stops: var(--tw-gradient-from), var(--tw-gradient-to) !important;
-}
-html.light .via-\[\#07140f\] {
-  --tw-gradient-to: rgb(243 246 244 / 0) var(--tw-gradient-to-position) !important;
-  --tw-gradient-stops: var(--tw-gradient-from), #f3f6f4 var(--tw-gradient-via-position),
-    var(--tw-gradient-to) !important;
-}
+.skip-link:not(:focus) { transform: translateY(-160%); }
+.credit-balance-on-dark { color: #fff; }
+.credit-balance-muted { color: #d3ddce; }

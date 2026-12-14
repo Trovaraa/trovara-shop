@@ -1,6 +1,7 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { shopApi, ShopApiError, isAllowedPaystackCheckoutUrl, type ShopCheckoutQuote, type ShopDeliveryArea, type ShopOrder } from '@/lib/shop'
+import { FARM_PRODUCTS_URL } from '@/lib/farm'
 import { readGuestBasket } from '@/lib/guest-basket'
 import { checkoutAttemptSlot, readCheckoutAttempt, readCheckoutOrder } from '@/lib/checkout-attempt'
 import AccountHomeView from './AccountHomeView.vue'
@@ -134,6 +135,34 @@ async function startCheckout(view: ReturnType<typeof mount>) {
 }
 
 describe('Shop cart', () => {
+  it('updates the header cart and restores focus there when the drawer closes', async () => {
+    localStorage.clear()
+    vi.mocked(shopApi.session).mockResolvedValueOnce({ csrfToken: 'guest-csrf', account: null })
+    const header = document.createElement('header')
+    header.id = 'header-cart'
+    document.body.append(header)
+    const view = mount(AccountHomeView, {
+      attachTo: document.body,
+      global: { provide: { shopCartTarget: '#header-cart' } },
+    })
+    try {
+      await vi.waitFor(() => expect(header.querySelector('button')).not.toBeNull())
+      const trigger = header.querySelector('button')!
+      expect(trigger.getAttribute('aria-label')).toBe('Cart, 0 items')
+      await view.get('[aria-label="Add to cart: Plantain"]').trigger('click')
+      expect(trigger.getAttribute('aria-label')).toBe('Cart, 1 item')
+      trigger.click()
+      await flushPromises()
+      expect(view.get<HTMLDialogElement>('#shop-cart').element.open).toBe(true)
+      await closeCart(view)
+      expect(document.activeElement).toBe(trigger)
+    } finally {
+      view.unmount()
+      header.remove()
+      localStorage.clear()
+    }
+  })
+
   it('removes a Family Basket and clears its guest draft so it stays removed after reload', async () => {
     localStorage.clear()
     vi.mocked(shopApi.session).mockResolvedValueOnce({ csrfToken: 'guest-csrf', account: null })
@@ -467,7 +496,7 @@ describe('reviewed pilot checkout', () => {
       const harvest = document.querySelector('.harvest-backdrop')
       expect(harvest?.textContent).toContain('Opening Paystack for payment…')
       expect(harvest?.querySelectorAll('.plant')).toHaveLength(2)
-      expect(harvest?.querySelector('img')?.getAttribute('src')).toContain('trovara-fresh-plantain.jpg')
+      expect(harvest?.querySelector('img')?.getAttribute('src')).toBe('/images/products/story-green.webp')
       expect(assign).not.toHaveBeenCalled()
       await vi.advanceTimersByTimeAsync(1000)
       expect(document.querySelector('.harvest-backdrop')).not.toBeNull()
@@ -725,7 +754,25 @@ describe('Shop landing', () => {
 
     expect(wrapper.text()).toContain('No products are on sale right now')
     expect(wrapper.text()).not.toContain('View the Family Basket')
-    expect(wrapper.get('section a').text()).toBe('View products & waitlists')
+    const browse = wrapper.get('section a')
+    expect(browse.text()).toBe('View products & waitlists')
+    expect(browse.attributes('href')).toBe('#shop-products')
+    expect(wrapper.findAll('[aria-label="Harvest waitlists"] a').map(link => link.attributes('href'))).toEqual(
+      ['plantain', 'coconut', 'eggs', 'palm-oil', 'poultry'].map(id => `${FARM_PRODUCTS_URL}/${id}/#waitlist`),
+    )
+    expect(wrapper.find('button[aria-controls="shop-cart"]').exists()).toBe(false)
+    expect(wrapper.find('[aria-label^="Add to cart"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('keeps waitlists available during a catalogue outage without claiming the farm has no stock', async () => {
+    vi.mocked(shopApi.session).mockResolvedValueOnce({ csrfToken: 'test-csrf', account: null })
+    vi.mocked(shopApi.catalog).mockRejectedValueOnce(new Error('offline'))
+    const wrapper = await mountShop()
+    expect(wrapper.text()).toContain('The live catalogue is temporarily unavailable')
+    expect(wrapper.text()).not.toContain('No products are on sale')
+    expect(wrapper.findAll('[aria-label="Harvest waitlists"] a')).toHaveLength(5)
+    expect(wrapper.find('[aria-label^="Add to cart"]').exists()).toBe(false)
     wrapper.unmount()
   })
 
@@ -912,6 +959,10 @@ describe('delivery windows and Family Basket checkout', () => {
     expect(wrapper.get<HTMLInputElement>('input[type="date"]').element.value).toBe('2099-05-16')
     const window = wrapper.get('select').element
     expect(window.value).toBe('soonest')
+    expect(wrapper.get('.delivery-picker [aria-hidden]').text()).toBe('07:00–08:30 WAT · Saturday early')
+    await wrapper.get('select').setValue('later')
+    expect(wrapper.get('.delivery-picker [aria-hidden]').text()).toBe('09:00–12:00 WAT · Saturday morning')
+    await wrapper.get('select').setValue('soonest')
     expect([...window.options].map((option) => option.value)).not.toContain('closed')
     await submitCheckout(wrapper)
 

@@ -16,9 +16,9 @@ describe('theme', () => {
     localStorage.removeItem(THEME_STORAGE_KEY)
   })
 
-  it('defaults to dark', () => {
-    expect(DEFAULT_THEME).toBe('dark')
-    expect(readStoredTheme()).toBe('dark')
+  it('matches the light farm website for new visitors', () => {
+    expect(DEFAULT_THEME).toBe('light')
+    expect(readStoredTheme()).toBe('light')
   })
 
   it('validates theme modes', () => {
