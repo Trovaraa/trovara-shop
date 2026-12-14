@@ -1,0 +1,16 @@
+name: Shared npm versions
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '**/package.json'
+      - package-lock.json
+      - .github/workflows/shared-npm.yml
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    uses: Trovaraa/trovara/.github/workflows/shared-npm.yml@27f5591aef2acb11cfc1eccc3dcad7aae3a0ab6c
