@@ -1,25 +1,39 @@
 <script setup lang="ts">
+import { provide } from 'vue'
 import { RouterLink, RouterView } from 'vue-router'
 import HiringBanner from '@/components/HiringBanner.vue'
 import ShopFooter from '@/components/ShopFooter.vue'
 import ThemeSwitcher from '@/components/ThemeSwitcher.vue'
 import TrovaraLogo from '@/components/TrovaraLogo.vue'
+import { TROVARA_WEBSITE_URL } from '@/lib/public-links'
+
+provide('shopCartTarget', '#header-cart')
 </script>
 
 <template>
-  <div class="min-h-screen bg-linear-to-br from-slate-950 via-[#07140f] to-farm-green-dark/20">
-    <header class="border-b border-slate-800 bg-[#10221a]/95">
-      <div class="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3 sm:px-6">
-        <RouterLink to="/" class="min-h-11">
+  <div class="flex min-h-screen flex-col">
+    <a class="skip-link" href="#main">Skip to content</a>
+    <header class="sticky top-0 z-40 border-b border-rule bg-paper">
+      <nav class="wrap flex h-16 items-center gap-3 max-[360px]:gap-1 sm:gap-7 md:h-18" aria-label="Main navigation">
+        <RouterLink to="/" class="mr-auto flex min-h-11 items-center" aria-label="Trovara Shop">
           <TrovaraLogo />
         </RouterLink>
-        <ThemeSwitcher compact />
-      </div>
+        <a class="nav-link farm-link max-[370px]:hidden" :href="TROVARA_WEBSITE_URL">The farm</a>
+        <a class="nav-link hidden sm:inline-flex" :href="TROVARA_WEBSITE_URL + 'journal/'">Journal</a>
+        <HiringBanner class="hidden md:inline-flex" />
+        <ThemeSwitcher />
+        <div id="header-cart" class="empty:hidden"></div>
+      </nav>
     </header>
-    <HiringBanner />
-    <main class="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-10">
+    <main id="main" class="wrap flex-1 pb-16 md:pb-24" tabindex="-1">
       <RouterView />
     </main>
     <ShopFooter />
   </div>
 </template>
+
+<style scoped>
+@media (max-width: 580px) {
+  nav:has(#header-cart:not(:empty)) .farm-link { display: none; }
+}
+</style>

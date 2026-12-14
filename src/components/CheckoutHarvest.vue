@@ -46,10 +46,10 @@ const status = 'Opening Paystack for payment…'
 .harvest-card {
   width: min(100%, 25rem);
   padding: 0.875rem;
-  border: 1px solid #4b775e;
-  border-radius: 1.25rem;
-  background: #10271c;
-  color: #f5f8ef;
+  border: 1px solid var(--tv-rule);
+  border-radius: .25rem;
+  background: var(--tv-surface);
+  color: var(--tv-ink);
   text-align: center;
   font-size: 0.875rem;
   font-weight: 700;
@@ -66,7 +66,7 @@ const status = 'Opening Paystack for payment…'
   height: clamp(5.5rem, 28vw, 8rem);
   overflow: hidden;
   border: 1px solid #51735b;
-  border-radius: 0.875rem;
+  border-radius: .125rem;
   background: radial-gradient(ellipse at 32% 34%, #3d6b4b, #183d2a 75%);
 }
 
@@ -104,10 +104,7 @@ const status = 'Opening Paystack for payment…'
   bottom: 38%;
   width: 100%;
   aspect-ratio: 1;
-  border: 2px solid #b4ce81;
-  border-radius: 66% 34% 62% 38%;
-  background: radial-gradient(ellipse at 68% 24%, #b3ce73, #538d48 74%);
-  box-shadow: 0 0.25rem 0.5rem rgb(13 35 23 / 36%);
+  filter: drop-shadow(0 .25rem .4rem #0d23175c);
   overflow: hidden;
   animation: gather-crop 1560ms var(--delay) cubic-bezier(0.3, 0.65, 0.4, 1) both;
 }
@@ -118,10 +115,13 @@ const status = 'Opening Paystack for payment…'
   object-fit: cover;
 }
 
+.produce:empty {
+  border-radius: 66% 34% 62% 38%;
+  background: #b3ce73;
+}
+
 .produce.tomato {
-  border-color: #efab78;
   border-radius: 49% 47% 46% 50%;
-  background: radial-gradient(ellipse at 66% 25%, #e48962, #a43b2f 76%);
 }
 
 .harvest-sweep {
@@ -131,10 +131,9 @@ const status = 'Opening Paystack for payment…'
   left: 6%;
   width: 36%;
   height: 22%;
-  border-bottom: 3px solid #f3d988;
+  border-bottom: 2px solid #d3ddce;
   border-radius: 50%;
   opacity: 0;
-  filter: drop-shadow(0 0 0.35rem #f4d177);
   animation: harvest-sweep 1220ms ease-out both;
 }
 

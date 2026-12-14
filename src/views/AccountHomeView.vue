@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, inject, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import {
   shopApi,
   ShopApiError,
@@ -28,8 +28,9 @@ import { buildWhatsAppLink, buildWhatsAppShareLink } from '@/lib/whatsapp'
 import { TELEGRAM_ORDER_URL } from '@/lib/telegram'
 import CheckoutHarvest from '@/components/CheckoutHarvest.vue'
 import OrderDeliveryConfirmation from '@/components/OrderDeliveryConfirmation.vue'
+import HarvestWaitlists from '@/components/HarvestWaitlists.vue'
 import ShopHeroArt from '@/components/ShopHeroArt.vue'
-import { FARM_PRODUCTS_URL, productImage } from '@/lib/farm'
+import { productImage } from '@/lib/farm'
 import { applyShopIndexing } from '@/lib/indexing'
 
 type Tab = 'shop' | 'credits' | 'orders' | 'connect'
@@ -79,6 +80,7 @@ const linkCode = ref('')
 const linkExpiry = ref('')
 const showLinkForm = ref(false)
 const cart = reactive<Record<string, number>>({})
+const cartTarget = inject<string | null>('shopCartTarget', null)
 const cartButton = ref<HTMLButtonElement | null>(null)
 const cartDrawer = ref<HTMLDialogElement | null>(null)
 const cartOpen = ref(false)
@@ -508,13 +510,15 @@ function setAuthMode(mode: AuthMode) {
 }
 
 function scrollToAccount() {
-  document.getElementById('shop-account')?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  document.getElementById('shop-account')?.scrollIntoView({ block: 'center' })
 }
 
 async function viewProducts() {
   activeTab.value = 'shop'
   await nextTick()
-  document.getElementById(familyBasketProducts.value.length ? 'family-basket' : 'shop-products-heading')?.focus()
+  const target = document.getElementById(familyBasketProducts.value.length ? 'family-basket' : 'shop-products-heading')
+  target?.focus({ preventScroll: true })
+  target?.scrollIntoView?.({ block: 'start' })
 }
 
 async function openSignIn() {
@@ -697,7 +701,7 @@ function beginCheckout(returnFocus?: HTMLElement | null) {
   if (!cartCount.value || familyBasketNeedsReview.value || basketNeedsChoice.value || checkoutNeedsRecovery.value) return
   if (!account.value) {
     authMode.value = 'login'
-    authError.value = 'Create an account or sign in before checkout so your order can be tracked.'
+    authError.value = 'Sign in or create an account to check out and track your order.'
     authNotice.value = ''
     void nextTick(() => {
       document.getElementById('shop-account-heading')?.focus({ preventScroll: true })
@@ -1309,40 +1313,35 @@ async function loadShop() {
 
 onMounted(loadShop)
 
-const fieldClass =
-  'mt-2 min-h-12 w-full rounded-xl border border-slate-700 bg-slate-950 px-4 font-normal text-white outline-hidden focus:border-farm-green'
-const cardClass = 'rounded-2xl border border-slate-800 bg-slate-900/80 p-6 shadow-xl'
-const tabClass = (on: boolean) =>
-  on
-    ? 'min-h-11 shrink-0 rounded-xl bg-farm-green px-5 text-sm font-bold text-white'
-    : 'min-h-11 shrink-0 rounded-xl px-5 text-sm font-bold capitalize text-slate-400 hover:bg-slate-800'
+const fieldClass = 'shop-field'
+const cardClass = 'shop-panel'
 </script>
 
 <template>
   <div>
     <CheckoutHarvest :crops="harvestCrops" />
-    <section class="mb-8 grid items-center gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(240px,420px)]">
+    <section class="shop-intro" aria-labelledby="shop-title">
       <div>
-        <h1 class="text-3xl font-black text-os-fg sm:text-5xl">Trovara Shop</h1>
-        <p v-if="familyBasketProducts.length" class="mt-4 max-w-2xl text-sm leading-6 text-slate-400 sm:text-base">
-          See what comes in the Trovara Family Basket and add more of what your household needs.
+        <h1 id="shop-title" class="farm-title">Trovara <em class="text-leaf">Shop</em></h1>
+        <p v-if="familyBasketProducts.length" class="shop-intro-copy">
+          Start with the Trovara Family Basket or pick just what you need for the week.
         </p>
-        <p v-else-if="!loading && products.length" class="mt-4 max-w-2xl text-sm leading-6 text-slate-400 sm:text-base">
-          Choose from our available products to build your own order.
+        <p v-else-if="!loading && products.length" class="shop-intro-copy">
+          Pick what you’d like from the farm. You can change quantities in your cart.
         </p>
-        <p v-else-if="!loading && !catalogWarning" class="mt-4 max-w-2xl text-sm leading-6 text-slate-400 sm:text-base">
-          See what we’re growing and join a waitlist for future harvests.
+        <p v-else-if="!loading" class="shop-intro-copy">
+          We grow plantain, coconut and oil palm in Ogun State. Join a waitlist and we’ll let you know when you can order.
         </p>
-        <div v-if="!loading && products.length && deliveryTimeZone" class="mt-4 text-sm leading-6 text-slate-400">
+        <div v-if="!loading && products.length && deliveryTimeZone" class="mt-4 text-sm leading-6 text-note">
           <template v-if="nextScheduledDelivery">
             <p>
-              <span class="font-bold text-os-fg">Next scheduled delivery</span>
-              <span class="block sm:ml-2 sm:inline">
+              <span class="font-bold text-ink">Next scheduled delivery</span>
+              <span class="block lg:ml-2 lg:inline">
                 {{ formatDeliveryDate(nextScheduledDelivery.nextDeliveryDate) }} · {{ formatDeliveryHours(nextScheduledDelivery) }} WAT
               </span>
             </p>
             <details v-if="scheduledDeliverySlots.length > 1" class="mt-1">
-              <summary class="cursor-pointer font-semibold text-farm-green">More delivery windows</summary>
+              <summary class="cursor-pointer font-semibold text-leaf">More delivery windows</summary>
               <ul class="mt-2 space-y-1">
                 <li v-for="slot in scheduledDeliverySlots.slice(1)" :key="slot.id">
                   {{ formatDeliveryDate(slot.nextDeliveryDate) }} · {{ formatDeliveryHours(slot) }} WAT
@@ -1353,27 +1352,27 @@ const tabClass = (on: boolean) =>
           </template>
           <template v-else>
             <p>No delivery dates are available right now.</p>
-            <button v-if="deliverySlots.length" type="button" class="min-h-11 font-bold text-farm-green underline" :disabled="refreshingCatalog" @click="refreshCatalog">
+            <button v-if="deliverySlots.length" type="button" class="min-h-11 font-bold text-leaf underline" :disabled="refreshingCatalog" @click="refreshCatalog">
               {{ refreshingCatalog ? 'Checking…' : 'Check delivery windows' }}
             </button>
           </template>
         </div>
-        <div class="mt-6 flex flex-wrap gap-3">
+        <div class="mt-6 flex min-h-11 flex-wrap gap-3">
           <button
             v-if="!loading && products.length"
             type="button"
-            class="rounded-xl bg-farm-green px-5 py-3 text-sm font-bold text-white hover:bg-farm-green-dark"
+            class="primary"
             @click="viewProducts"
           >
             {{ familyBasketProducts.length ? 'View the Family Basket' : 'Browse available products' }}
           </button>
-          <a v-else-if="!loading" :href="FARM_PRODUCTS_URL" class="rounded-xl bg-farm-green px-5 py-3 text-sm font-bold text-white hover:bg-farm-green-dark">
+          <a v-else-if="!loading" href="#shop-products" class="primary" @click.prevent="viewProducts">
             View products &amp; waitlists
           </a>
           <button
             v-if="!loading && !account"
             type="button"
-            class="rounded-xl border border-slate-700 px-5 py-3 text-sm font-semibold text-os-fg hover:bg-slate-800"
+            class="min-h-11 px-3 text-sm font-semibold underline hover:text-leaf"
             @click="openSignIn"
           >
             Sign in
@@ -1381,24 +1380,24 @@ const tabClass = (on: boolean) =>
           <button
             v-else-if="latestOrder && products.length"
             type="button"
-            class="rounded-xl border border-slate-700 px-5 py-3 text-sm font-semibold text-os-fg hover:bg-slate-800"
+            class="rounded-sm border border-field px-5 py-3 text-sm font-semibold text-ink hover:bg-muted"
             @click="reorder(latestOrder)"
           >
             Buy again
           </button>
         </div>
       </div>
-      <ShopHeroArt class="mx-auto w-full max-w-md" />
+      <ShopHeroArt class="hero-art" />
     </section>
 
-    <section v-if="hasPendingCheckout && !showCheckout" aria-labelledby="pending-checkout-title" class="mb-6 rounded-2xl border border-farm-gold/35 bg-farm-gold/10 px-5 py-4 text-sm text-os-fg">
-      <h2 id="pending-checkout-title" class="font-black">{{ pendingOrderReference ? 'Continue payment' : 'Previous checkout' }}</h2>
-      <p class="mt-1 leading-6 text-slate-400" role="status">
+    <section v-if="hasPendingCheckout && !showCheckout" aria-labelledby="pending-checkout-title" class="mb-6 rounded-sm border border-rule bg-muted px-5 py-4 text-sm text-ink">
+      <h2 id="pending-checkout-title" class="font-semibold">{{ pendingOrderReference ? 'Continue payment' : 'Previous checkout' }}</h2>
+      <p class="mt-1 leading-6 text-note" role="status">
         {{ checkoutRecoveryMessage || 'Check the status of your previous checkout before placing another order.' }}
       </p>
       <div class="mt-3 flex flex-wrap items-center gap-3">
-        <a v-if="pendingPaymentLink" :href="pendingPaymentLink" class="inline-flex min-h-11 items-center rounded-xl bg-farm-green px-4 font-bold text-white">Continue to Paystack</a>
-        <button type="button" class="min-h-11 rounded-xl border border-slate-600 px-4 font-bold" :disabled="busy || loading" @click="checkPendingCheckout">
+        <a v-if="pendingPaymentLink" :href="pendingPaymentLink" class="inline-flex min-h-11 items-center rounded-sm bg-action px-4 font-bold text-white">Continue to Paystack</a>
+        <button type="button" class="min-h-11 rounded-sm border border-field px-4 font-bold" :disabled="busy || loading" @click="checkPendingCheckout">
           {{ busy ? 'Checking…' : pendingOrderReference ? 'Check payment status' : 'Check order status' }}
         </button>
       </div>
@@ -1406,15 +1405,15 @@ const tabClass = (on: boolean) =>
 
     <div
       v-if="catalogWarning || sessionWarning"
-      class="mb-6 rounded-2xl border border-farm-gold/35 bg-farm-gold/10 px-5 py-4 text-sm text-os-fg"
+      class="mb-6 rounded-sm border border-rule bg-muted px-5 py-4 text-sm text-ink"
       role="status"
     >
       <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <p class="font-black">Some live shop services are taking a break.</p>
-          <p class="mt-1 leading-6 text-slate-400">{{ [catalogWarning, sessionWarning].filter(Boolean).join(' ') }}</p>
+          <p class="font-semibold">We couldn’t load everything.</p>
+          <p class="mt-1 leading-6 text-note">{{ [catalogWarning, sessionWarning].filter(Boolean).join(' ') }}</p>
         </div>
-        <button type="button" class="min-h-11 shrink-0 rounded-xl border border-slate-600 px-4 py-2 font-bold" :disabled="loading || busy || restoringBasket" @click="loadShop">
+        <button type="button" class="min-h-11 shrink-0 rounded-sm border border-field px-4 py-2 font-bold" :disabled="loading || busy || restoringBasket" @click="loadShop">
           {{ loading ? 'Checking…' : 'Check again' }}
         </button>
       </div>
@@ -1422,15 +1421,15 @@ const tabClass = (on: boolean) =>
 
     <div
       v-if="error || notice"
-      class="mb-6 flex flex-col gap-3 rounded-2xl border px-5 py-4 text-sm font-semibold sm:flex-row sm:items-center sm:justify-between"
-      :class="error ? 'border-red-500/30 bg-red-500/10 text-red-300' : 'border-farm-green/30 bg-farm-green/10 text-farm-green'"
+      class="mb-6 flex flex-col gap-3 rounded-sm border px-5 py-4 text-sm font-semibold sm:flex-row sm:items-center sm:justify-between"
+      :class="error ? 'border-error/35 bg-error/10 text-error' : 'border-leaf/30 bg-muted text-leaf'"
       role="status"
     >
       <span>{{ error || notice }}</span>
       <button
         v-if="error"
         type="button"
-        class="min-h-11 shrink-0 rounded-xl border border-current px-4 py-2 font-bold"
+        class="min-h-11 shrink-0 rounded-sm border border-current px-4 py-2 font-bold"
         :disabled="loading"
         @click="loadShop"
       >
@@ -1438,8 +1437,8 @@ const tabClass = (on: boolean) =>
       </button>
     </div>
 
-    <div class="mb-8 flex gap-2 overflow-x-auto rounded-2xl border border-slate-800 bg-slate-900/70 p-2" aria-label="Account sections">
-      <button v-for="tab in (['shop', 'credits', 'orders', 'connect'] as Tab[])" :key="tab" type="button" :class="tabClass(activeTab === tab)" @click="activeTab = tab">
+    <div class="shop-sections" :class="{ 'has-counts': !!credits || orders.length > 0 || hasLinkedChannels }" role="group" aria-label="Account sections">
+      <button v-for="tab in (['shop', 'credits', 'orders', 'connect'] as Tab[])" :key="tab" type="button" :aria-pressed="activeTab === tab" @click="activeTab = tab">
         {{
           tab === 'credits'
             ? credits
@@ -1456,111 +1455,107 @@ const tabClass = (on: boolean) =>
       </button>
     </div>
 
-    <div v-if="loading" class="grid min-h-64 place-items-center text-slate-500" role="status">Loading the shop…</div>
+    <div v-if="loading" class="grid min-h-64 place-items-center text-note" role="status">Loading the shop…</div>
 
     <div v-else-if="activeTab === 'shop'">
       <section id="shop-products">
-        <div class="mb-6">
-          <h2 id="shop-products-heading" class="text-2xl font-black text-os-fg" tabindex="-1">{{ products.length ? 'Shop products' : 'Harvest catalogue' }}</h2>
+        <div class="mb-7 flex flex-wrap items-baseline justify-between gap-3">
+          <h2 id="shop-products-heading" class="farm-title text-4xl md:text-5xl" tabindex="-1">{{ products.length ? 'Shop products' : 'Harvest catalogue' }}</h2>
+          <p v-if="!products.length" class="text-sm text-note">
+            {{ catalogWarning ? 'The live catalogue is temporarily unavailable' : 'No products are on sale right now' }}
+          </p>
         </div>
         <article
           v-if="familyBasketProducts.length"
-          class="mb-6 rounded-3xl border border-farm-green/35 bg-farm-green/10 p-5 sm:p-6"
+          class="mb-6 border-y border-rule py-6"
         >
           <div class="flex flex-wrap items-start justify-between gap-5">
             <div>
-              <h3 id="family-basket" class="text-xl font-black text-os-fg" tabindex="-1">Trovara Family Basket</h3>
-              <p class="mt-2 max-w-2xl text-sm leading-6 text-slate-400">
-                The standard items stay in the basket. You can increase their quantities and add anything else below.
+              <h3 id="family-basket" class="farm-title text-3xl" tabindex="-1">Trovara Family Basket</h3>
+              <p class="mt-2 max-w-2xl text-sm leading-6 text-note">
+                These items stay in the basket. You can add more of each or choose extras below.
               </p>
-              <p class="mt-3 text-sm text-slate-300">
+              <p class="mt-3 text-sm text-note">
                 <span v-for="(product, index) in familyBasketProducts" :key="product.id">
                   {{ product.familyBasketQuantity }} {{ product.unit }} {{ product.name }}<span v-if="index < familyBasketProducts.length - 1"> · </span>
                 </span>
               </p>
             </div>
             <div class="text-left sm:text-right">
-              <p class="text-2xl font-black text-farm-green">{{ formatShopPrice(familyBasketPriceKobo) }}</p>
-              <button type="button" class="mt-3 rounded-xl bg-farm-green px-5 py-3 text-sm font-bold text-white disabled:opacity-50" :disabled="basketNeedsChoice" @click="buildFamilyBasket">
+              <p class="text-2xl font-semibold text-leaf">{{ formatShopPrice(familyBasketPriceKobo) }}</p>
+              <button type="button" class="mt-3 rounded-sm bg-action px-5 py-3 text-sm font-bold text-white disabled:opacity-50" :disabled="basketNeedsChoice" @click="buildFamilyBasket">
                 {{ familyBasketActive ? 'Family Basket added' : 'Build my Family Basket' }}
               </button>
             </div>
           </div>
         </article>
-        <div v-if="products.length" class="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-          <article v-for="product in products" :key="product.id" class="overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/80">
-            <div class="relative h-44 bg-slate-950">
-              <img v-if="productImage(product.name)" :src="productImage(product.name)!" :alt="product.name" class="h-full w-full object-cover" />
-              <span class="absolute left-4 top-4 rounded-full bg-slate-950/85 px-3 py-1 text-[10px] font-black uppercase tracking-wider text-farm-green">{{ product.sku }}</span>
-              <span class="absolute right-4 top-4 rounded-full bg-white/90 px-3 py-1 text-[10px] font-black uppercase tracking-wider text-[#123a22]">
-                {{ product.provenance === 'trovara_sourced' ? 'Trovara Sourced' : 'Trovara grown · Traceable' }}
-              </span>
+        <div v-if="products.length" class="grid gap-x-9 gap-y-12 sm:grid-cols-2 lg:grid-cols-3">
+          <article v-for="product in products" :key="product.id" class="flex min-w-0 flex-col border-b border-rule pb-7">
+            <div class="grid h-48 place-items-center py-4">
+              <img v-if="productImage(product.name)" :src="productImage(product.name)!" alt="" class="h-40 w-full object-contain drop-shadow-sm" loading="lazy" />
+              <img v-else src="/brand/trovara-monogram-tile-v1.svg" alt="" width="80" height="80" />
             </div>
-            <div class="p-4 sm:p-5">
-              <div class="flex flex-wrap items-start justify-between gap-3">
-                <div>
-                  <h3 class="text-lg font-black text-os-fg">{{ product.name }}</h3>
-                  <p class="mt-1 text-xs text-slate-500">Sold per {{ product.unit }}</p>
-                  <p v-if="product.description" class="mt-2 text-xs leading-5 text-slate-400">{{ product.description }}</p>
-                </div>
-                <p class="shrink-0 font-black text-farm-green">{{ formatShopPrice(product.priceKobo, product.currency) }}</p>
+            <div class="flex flex-1 flex-col">
+              <div class="flex flex-wrap justify-between gap-x-4 gap-y-1 text-xs text-note">
+                <span>{{ product.provenance === 'trovara_sourced' ? 'Trovara Sourced' : 'Trovara grown · Traceable' }}</span>
+                <span>{{ product.sku }}</span>
               </div>
-              <div class="mt-5 flex flex-wrap items-center gap-x-3 gap-y-2">
+              <h3 class="farm-title mt-3 text-3xl">{{ product.name }}</h3>
+              <p class="mt-2 font-semibold tabular-nums">
+                {{ formatShopPrice(product.priceKobo, product.currency) }}
+                <span class="text-sm font-normal text-note">per {{ product.unit }}</span>
+              </p>
+              <p v-if="product.description" class="mt-2 text-sm leading-6 text-note">{{ product.description }}</p>
+              <p v-if="familyBasketActive && product.familyBasketQuantity > 0" class="mt-3 text-xs font-semibold text-leaf">
+                {{ product.familyBasketQuantity }} {{ product.unit }} included in your Family Basket and cannot be removed.
+              </p>
+              <div class="mt-auto flex flex-wrap items-center gap-x-3 gap-y-2 pt-5">
                 <button
                   type="button"
-                  class="min-h-11 rounded-xl bg-farm-green px-4 py-2 text-sm font-bold text-white hover:bg-farm-green-dark disabled:opacity-50"
+                  class="min-h-11 rounded-sm bg-action px-4 py-2 text-sm font-bold text-white hover:bg-action-hover disabled:opacity-50"
                   :aria-label="`Add to cart: ${product.name}`"
                   :disabled="basketNeedsChoice || (cart[product.id] ?? 0) >= 100"
                   @click="setQuantity(product.id, (cart[product.id] ?? 0) + 1)"
                 >Add to cart</button>
-                <span v-if="cart[product.id]" class="text-sm font-semibold text-farm-green">
+                <span v-if="cart[product.id]" class="text-sm font-semibold text-leaf">
                   {{ cart[product.id] }} {{ product.unit }} in cart
                 </span>
               </div>
-              <p v-if="familyBasketActive && product.familyBasketQuantity > 0" class="mt-3 text-xs font-semibold text-farm-green">
-                {{ product.familyBasketQuantity }} {{ product.unit }} included in your Family Basket and cannot be removed.
-              </p>
             </div>
           </article>
         </div>
-        <div v-else :class="cardClass" class="text-center">
-          <p class="text-lg font-black text-os-fg">{{ catalogWarning ? 'The live catalogue is temporarily unavailable' : 'No products are on sale right now' }}</p>
-          <p class="mt-3 text-sm leading-6 text-slate-400">
-            View our product range and join a waitlist for updates on future harvests.
-          </p>
-          <a :href="FARM_PRODUCTS_URL" class="mt-6 inline-flex rounded-xl bg-farm-green px-6 py-3 text-sm font-bold text-white">View products & waitlists</a>
-        </div>
+        <HarvestWaitlists v-else />
       </section>
     </div>
 
     <section v-else-if="activeTab === 'credits'" class="mx-auto max-w-4xl">
       <div class="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p class="text-xs font-black uppercase tracking-[0.2em] text-farm-green">Trovara Credits</p>
-          <h2 class="mt-2 text-2xl font-black text-os-fg">Your rewards</h2>
+          <p class="text-xs font-semibold uppercase tracking-wider text-leaf">Trovara Credits</p>
+          <h2 class="mt-2 farm-title text-3xl sm:text-4xl text-ink">Your rewards</h2>
         </div>
-        <p class="text-xs text-slate-500">For eligible Trovara Farm products only · Promotional credits, not cash</p>
+        <p class="text-xs text-note">For eligible Trovara Farm products only · Promotional credits, not cash</p>
       </div>
 
       <div v-if="!account" :class="cardClass" class="mt-6 text-center">
-        <p class="text-lg font-black text-os-fg">Sign in to view your Trovara Credits</p>
-        <p class="mt-2 text-sm leading-6 text-slate-400">Your balance and personal referral link belong to your shop account.</p>
-        <button type="button" class="mt-5 rounded-xl bg-farm-green px-5 py-3 text-sm font-bold text-white" @click="setAuthMode('login'); scrollToAccount()">Sign in</button>
+        <p class="text-lg font-semibold text-ink">Sign in to view your Trovara Credits</p>
+        <p class="mt-2 text-sm leading-6 text-note">Check your balance or copy your referral link.</p>
+        <button type="button" class="mt-5 rounded-sm bg-action px-5 py-3 text-sm font-bold text-white" @click="setAuthMode('login'); scrollToAccount()">Sign in</button>
       </div>
 
       <template v-else-if="credits">
         <div class="mt-6 grid gap-5 md:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
-          <article class="credit-balance-card overflow-hidden rounded-3xl border border-[#889058]/40 bg-[#18311f] p-6 shadow-xl sm:p-8">
+          <article class="credit-balance-card overflow-hidden rounded-sm border border-[#889058]/40 bg-[#143b29] p-6 shadow-sm sm:p-8">
             <div class="flex items-start justify-between gap-5">
               <div>
-                <p class="text-xs font-black uppercase tracking-[0.22em] text-[#c5ce82]">Available balance</p>
-                <p class="credit-balance-on-dark mt-4 text-5xl font-black">{{ credits.balance.toLocaleString('en-NG') }}</p>
+                <p class="text-xs font-semibold uppercase tracking-wider text-[#c3dca8]">Available balance</p>
+                <p class="credit-balance-on-dark mt-4 farm-title text-5xl">{{ credits.balance.toLocaleString('en-NG') }}</p>
                 <p class="credit-balance-on-dark mt-2 text-sm font-bold">Trovara Credits available now</p>
               </div>
-              <img src="/brand/trovara-credits-symbol.svg" alt="" class="h-20 w-20 shrink-0" />
+              <img src="/brand/trovara-credits-symbol.svg" alt="" class="size-12 shrink-0 sm:size-16" />
             </div>
-            <div class="mt-6 rounded-2xl border border-white/15 bg-black/15 p-4">
-              <p class="credit-balance-on-dark text-sm font-black">
+            <div class="mt-6 rounded-sm border border-white/15 bg-black/15 p-4">
+              <p class="credit-balance-on-dark text-sm font-semibold">
                 {{ credits.welcomeCreditAwarded ? `${credits.welcomeCredits.toLocaleString('en-NG')} welcome credits awarded` : 'Welcome credits not awarded' }}
               </p>
               <p class="credit-balance-muted mt-1 text-xs leading-5">
@@ -1572,122 +1567,122 @@ const tabClass = (on: boolean) =>
           </article>
 
           <article :class="cardClass">
-            <p class="text-xs font-black uppercase tracking-[0.18em] text-farm-green">Invite someone</p>
-            <h3 class="mt-2 text-xl font-black text-os-fg">Earn {{ credits.referralCredits.toLocaleString('en-NG') }} more Trovara Credits</h3>
-            <p class="mt-3 text-sm leading-6 text-slate-400">
+            <p class="text-xs font-semibold uppercase tracking-wider text-leaf">Invite someone</p>
+            <h3 class="mt-2 text-xl font-semibold text-ink">Earn {{ credits.referralCredits.toLocaleString('en-NG') }} more Trovara Credits</h3>
+            <p class="mt-3 text-sm leading-6 text-note">
               Share your link. Your reward stays pending until your referred friend makes their first eligible Trovara Farm purchase and its {{ credits.referralRefundWindowDays }}-day refund period ends without a refund.
             </p>
-            <div v-if="credits.referralPendingCount > 0" class="mt-4 rounded-2xl border border-farm-gold/35 bg-farm-gold/10 p-4">
-              <p class="text-sm font-black text-os-fg">
+            <div v-if="credits.referralPendingCount > 0" class="mt-4 rounded-sm border border-rule bg-muted p-4">
+              <p class="text-sm font-semibold text-ink">
                 {{ (credits.referralPendingCount * credits.referralCredits).toLocaleString('en-NG') }} Trovara Credits pending
               </p>
-              <p class="mt-1 text-xs leading-5 text-slate-400">
+              <p class="mt-1 text-xs leading-5 text-note">
                 From {{ credits.referralPendingCount }} {{ credits.referralPendingCount === 1 ? 'referred friend' : 'referred friends' }}. This is a promotional-credit amount, not cash.
               </p>
             </div>
-            <div class="mt-5 rounded-2xl bg-slate-950 p-4">
-              <p class="break-all text-sm font-semibold text-farm-green">{{ credits.referralUrl }}</p>
+            <div class="mt-5 rounded-sm bg-paper p-4">
+              <p class="break-all text-sm font-semibold text-leaf">{{ credits.referralUrl }}</p>
             </div>
             <div class="mt-4 flex flex-wrap gap-3">
-              <button type="button" class="min-h-11 rounded-xl bg-farm-green px-5 text-sm font-bold text-white" @click="copyReferralLink">Copy referral link</button>
-              <a v-if="!SHOP_STAGING" :href="buildWhatsAppShareLink(`Complete Trovara Farm's food survey with my link: ${credits.referralUrl}`)" target="_blank" rel="noopener" class="inline-flex min-h-11 items-center rounded-xl border border-slate-700 px-5 text-sm font-bold text-os-fg">Share on WhatsApp</a>
+              <button type="button" class="min-h-11 rounded-sm bg-action px-5 text-sm font-bold text-white" @click="copyReferralLink">Copy referral link</button>
+              <a v-if="!SHOP_STAGING" :href="buildWhatsAppShareLink(`Complete Trovara Farm's food survey with my link: ${credits.referralUrl}`)" target="_blank" rel="noopener" class="inline-flex min-h-11 items-center rounded-sm border border-field px-5 text-sm font-bold text-ink">Share on WhatsApp</a>
             </div>
           </article>
         </div>
 
         <article :class="cardClass" class="mt-5">
-          <h3 class="text-xl font-black text-os-fg">How referrals work</h3>
+          <h3 class="text-xl font-semibold text-ink">How referrals work</h3>
           <div class="mt-4 grid gap-3 md:grid-cols-3">
-            <div class="rounded-2xl bg-slate-950 p-4 text-sm leading-6 text-slate-400">
-              <span class="font-black text-farm-green">1. Refer</span>
+            <div class="rounded-sm bg-paper p-4 text-sm leading-6 text-note">
+              <span class="font-semibold text-leaf">1. Refer</span>
               <p class="mt-1">Your friend completes the Trovara Farm survey using your personal link and activates their account.</p>
             </div>
-            <div class="rounded-2xl bg-slate-950 p-4 text-sm leading-6 text-slate-400">
-              <span class="font-black text-farm-green">2. First purchase</span>
+            <div class="rounded-sm bg-paper p-4 text-sm leading-6 text-note">
+              <span class="font-semibold text-leaf">2. First purchase</span>
               <p class="mt-1">They buy an eligible product sold by Trovara Farm. Your {{ credits.referralCredits.toLocaleString('en-NG') }}-credit reward remains pending.</p>
             </div>
-            <div class="rounded-2xl bg-slate-950 p-4 text-sm leading-6 text-slate-400">
-              <span class="font-black text-farm-green">3. Reward activates</span>
+            <div class="rounded-sm bg-paper p-4 text-sm leading-6 text-note">
+              <span class="font-semibold text-leaf">3. Reward activates</span>
               <p class="mt-1">After the {{ credits.referralRefundWindowDays }}-day refund period passes without a refund, the credits move into your available balance.</p>
             </div>
           </div>
-          <p class="mt-4 text-xs leading-5 text-slate-500">
+          <p class="mt-4 text-xs leading-5 text-note">
             Trovara Credits can only be used to buy eligible products sold by Trovara Farm. They cannot be withdrawn, transferred, or exchanged for cash.
           </p>
         </article>
 
-        <div class="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <div :class="cardClass">
-            <p class="text-xs font-bold uppercase tracking-wider text-slate-500">Referred surveys</p>
-            <p class="mt-2 text-3xl font-black text-os-fg">{{ credits.referralCount }}</p>
+        <div class="mt-8 grid grid-cols-2 gap-6 border-y border-rule py-6 lg:grid-cols-4">
+          <div>
+            <p class="text-sm font-medium text-note">Referred surveys</p>
+            <p class="mt-2 farm-title text-4xl text-ink">{{ credits.referralCount }}</p>
           </div>
-          <div :class="cardClass">
-            <p class="text-xs font-bold uppercase tracking-wider text-slate-500">Rewards pending</p>
-            <p class="mt-2 text-3xl font-black text-farm-gold">{{ (credits.referralPendingCount * credits.referralCredits).toLocaleString('en-NG') }}</p>
-            <p class="mt-1 text-xs text-slate-500">Trovara Credits · {{ credits.referralPendingCount }} {{ credits.referralPendingCount === 1 ? 'referral' : 'referrals' }}</p>
+          <div>
+            <p class="text-sm font-medium text-note">Rewards pending</p>
+            <p class="mt-2 farm-title text-4xl text-leaf">{{ (credits.referralPendingCount * credits.referralCredits).toLocaleString('en-NG') }}</p>
+            <p class="mt-1 text-xs text-note">Trovara Credits · {{ credits.referralPendingCount }} {{ credits.referralPendingCount === 1 ? 'referral' : 'referrals' }}</p>
           </div>
-          <div :class="cardClass">
-            <p class="text-xs font-bold uppercase tracking-wider text-slate-500">Rewards activated</p>
-            <p class="mt-2 text-3xl font-black text-farm-green">{{ (credits.referralActivatedCount * credits.referralCredits).toLocaleString('en-NG') }}</p>
-            <p class="mt-1 text-xs text-slate-500">Trovara Credits · {{ credits.referralActivatedCount }} {{ credits.referralActivatedCount === 1 ? 'referral' : 'referrals' }}</p>
+          <div>
+            <p class="text-sm font-medium text-note">Rewards activated</p>
+            <p class="mt-2 farm-title text-4xl text-leaf">{{ (credits.referralActivatedCount * credits.referralCredits).toLocaleString('en-NG') }}</p>
+            <p class="mt-1 text-xs text-note">Trovara Credits · {{ credits.referralActivatedCount }} {{ credits.referralActivatedCount === 1 ? 'referral' : 'referrals' }}</p>
           </div>
-          <div :class="cardClass">
-            <p class="text-xs font-bold uppercase tracking-wider text-slate-500">Welcome award</p>
-            <p class="mt-2 text-2xl font-black" :class="credits.welcomeCreditAwarded ? 'text-farm-green' : 'text-slate-500'">
+          <div>
+            <p class="text-sm font-medium text-note">Welcome award</p>
+            <p class="mt-2 text-2xl font-semibold" :class="credits.welcomeCreditAwarded ? 'text-leaf' : 'text-note'">
               {{ credits.welcomeCreditAwarded ? 'Awarded' : 'Not awarded' }}
             </p>
-            <p class="mt-1 text-xs text-slate-500">{{ credits.welcomeCredits.toLocaleString('en-NG') }} Trovara Credits</p>
+            <p class="mt-1 text-xs text-note">{{ credits.welcomeCredits.toLocaleString('en-NG') }} Trovara Credits</p>
           </div>
         </div>
 
-        <div :class="cardClass" class="mt-4">
-          <p class="text-xs font-bold uppercase tracking-wider text-slate-500">Your referral code</p>
-          <p class="mt-2 break-all text-xl font-black text-farm-gold">{{ credits.referralCode }}</p>
+        <div class="mt-6">
+          <p class="text-sm font-medium text-note">Your referral code</p>
+          <p class="mt-2 break-all text-xl font-semibold text-leaf">{{ credits.referralCode }}</p>
         </div>
 
         <article :class="cardClass" class="mt-5">
-          <h3 class="text-xl font-black text-os-fg">Trovara Credits activity</h3>
-          <div v-if="credits.transactions.length" class="mt-4 divide-y divide-slate-800">
+          <h3 class="text-xl font-semibold text-ink">Trovara Credits activity</h3>
+          <div v-if="credits.transactions.length" class="mt-4 divide-y divide-rule">
             <div v-for="entry in credits.transactions" :key="entry.id" class="flex items-center justify-between gap-4 py-4">
               <div>
-                <p class="font-bold text-os-fg">{{ entry.description }}</p>
-                <p class="mt-1 text-xs text-slate-500">{{ new Date(entry.createdAt).toLocaleDateString('en-NG') }}</p>
+                <p class="font-bold text-ink">{{ entry.description }}</p>
+                <p class="mt-1 text-xs text-note">{{ new Date(entry.createdAt).toLocaleDateString('en-NG') }}</p>
               </div>
-              <p class="shrink-0 text-lg font-black" :class="entry.amount > 0 ? 'text-farm-green' : 'text-red-300'">
+              <p class="shrink-0 text-lg font-semibold" :class="entry.amount > 0 ? 'text-leaf' : 'text-error'">
                 {{ entry.amount > 0 ? '+' : '' }}{{ entry.amount.toLocaleString('en-NG') }}
               </p>
             </div>
           </div>
-          <p v-else class="mt-4 text-sm text-slate-500">No Trovara Credits activity yet.</p>
+          <p v-else class="mt-4 text-sm text-note">No Trovara Credits activity yet.</p>
         </article>
       </template>
     </section>
 
     <section v-else-if="activeTab === 'orders'" class="mx-auto max-w-4xl">
-      <h2 class="text-2xl font-black text-os-fg">Your orders</h2>
-      <div v-if="!account" :class="cardClass" class="mt-6 text-slate-400">Sign in below to see orders placed on the website, WhatsApp, or Telegram.</div>
+      <h2 class="farm-title text-3xl sm:text-4xl text-ink">Your orders</h2>
+      <div v-if="!account" :class="cardClass" class="mt-6 text-note">Sign in below to see orders placed on the website, WhatsApp, or Telegram.</div>
       <div v-else>
         <article v-if="recurringOrders.length" :class="cardClass" class="mt-6">
-          <h3 class="text-xl font-black text-os-fg">Upcoming basket checkouts</h3>
-          <p class="mt-2 text-sm leading-6 text-slate-400">
-            Recurring baskets are reminders, not automatic orders. Review each basket and approve payment at checkout.
+          <h3 class="text-xl font-semibold text-ink">Upcoming basket checkouts</h3>
+          <p class="mt-2 text-sm leading-6 text-note">
+            We’ll remind you when each basket is due. Review it and approve payment at checkout.
           </p>
           <div class="mt-4 space-y-3">
             <div
               v-for="plan in recurringOrders"
               :key="plan.id"
-              class="flex flex-col gap-4 rounded-2xl border border-slate-800 bg-slate-950 p-4 sm:flex-row sm:items-center sm:justify-between"
+              class="flex flex-col gap-4 rounded-sm border border-rule bg-paper p-4 sm:flex-row sm:items-center sm:justify-between"
             >
               <div>
-                <p class="font-black capitalize text-os-fg">{{ plan.frequency }} {{ plan.familyBasketActive ? 'Family Basket' : 'basket' }}</p>
-                <p class="mt-1 text-xs leading-5 text-slate-500">
+                <p class="font-semibold capitalize text-ink">{{ plan.frequency }} {{ plan.familyBasketActive ? 'Family Basket' : 'basket' }}</p>
+                <p class="mt-1 text-xs leading-5 text-note">
                   Review due {{ new Date(plan.nextCheckoutAt).toLocaleDateString('en-NG') }}
                   <template v-if="plan.deliveryLabel"> · {{ plan.deliveryLabel }}</template>
                 </p>
               </div>
               <div class="flex flex-wrap gap-2">
-                <button type="button" class="rounded-xl bg-farm-green px-4 py-3 text-sm font-bold text-white disabled:opacity-50" :disabled="basketNeedsChoice || checkoutNeedsRecovery" @click="reviewRecurring(plan)">Review & checkout</button>
-                <button type="button" class="rounded-xl border border-slate-700 px-4 py-3 text-sm font-bold text-slate-300" :disabled="busy" @click="stopRecurring(plan)">Stop recurring</button>
+                <button type="button" class="rounded-sm bg-action px-4 py-3 text-sm font-bold text-white disabled:opacity-50" :disabled="basketNeedsChoice || checkoutNeedsRecovery" @click="reviewRecurring(plan)">Review & checkout</button>
+                <button type="button" class="rounded-sm border border-field px-4 py-3 text-sm font-bold text-note" :disabled="busy" @click="stopRecurring(plan)">Stop recurring</button>
               </div>
             </div>
           </div>
@@ -1696,26 +1691,26 @@ const tabClass = (on: boolean) =>
         <article v-for="order in orders" :key="order.id" :class="cardClass">
           <div class="flex flex-wrap items-start justify-between gap-4">
             <div>
-              <p class="text-xs font-black uppercase tracking-wider text-farm-green">{{ order.reference }}</p>
-              <h3 class="mt-1 text-xl font-black capitalize text-os-fg">{{ order.status.replace('_', ' ') }}</h3>
-              <p class="mt-1 text-xs text-slate-500">Ordered {{ new Date(order.createdAt).toLocaleDateString('en-NG') }} via {{ order.source }}</p>
-              <p v-if="order.deliveryDate" class="mt-1 text-xs font-semibold text-farm-green">
+              <p class="text-xs font-semibold uppercase tracking-wider text-leaf">{{ order.reference }}</p>
+              <h3 class="mt-1 text-xl font-semibold capitalize text-ink">{{ order.status.replace('_', ' ') }}</h3>
+              <p class="mt-1 text-xs text-note">Ordered {{ new Date(order.createdAt).toLocaleDateString('en-NG') }} via {{ order.source }}</p>
+              <p v-if="order.deliveryDate" class="mt-1 text-xs font-semibold text-leaf">
                 Delivery {{ new Date(`${order.deliveryDate}T12:00:00`).toLocaleDateString('en-NG') }}<template v-if="order.deliveryLabel"> · {{ order.deliveryLabel }}</template>
               </p>
-              <p v-if="order.deliveryAreaLabel" class="mt-1 text-xs text-slate-400">{{ order.deliveryAreaLabel }}</p>
+              <p v-if="order.deliveryAreaLabel" class="mt-1 text-xs text-note">{{ order.deliveryAreaLabel }}</p>
             </div>
-            <span class="rounded-full bg-slate-800 px-3 py-1 text-xs font-bold capitalize">{{ order.paymentStatus.replace('_', ' ') }}</span>
+            <span class="text-sm font-semibold capitalize text-leaf">{{ order.paymentStatus.replace('_', ' ') }}</span>
           </div>
-          <ul class="mt-5 space-y-2 border-t border-slate-800 pt-4 text-sm">
+          <ul class="mt-5 space-y-2 border-t border-rule pt-4 text-sm">
             <li v-for="(item, index) in order.items" :key="item.orderItemId ?? index" class="flex justify-between gap-4">
               <span>
                 {{ item.productName }}
-                <small v-if="item.provenance === 'trovara_sourced'" class="ml-2 rounded-full bg-farm-gold/10 px-2 py-1 font-bold text-farm-gold">Trovara Sourced</small>
+                <small v-if="item.provenance === 'trovara_sourced'" class="ml-2 font-semibold text-leaf">Trovara Sourced</small>
               </span>
-              <span class="text-slate-500">{{ item.quantity }} {{ item.unit }}</span>
+              <span class="text-note">{{ item.quantity }} {{ item.unit }}</span>
             </li>
           </ul>
-          <dl v-if="order.checkoutTotalKobo != null" class="mt-4 space-y-2 border-t border-slate-800 pt-4 text-sm">
+          <dl v-if="order.checkoutTotalKobo != null" class="mt-4 space-y-2 border-t border-rule pt-4 text-sm">
             <div v-if="order.deliveryFeeKobo != null" class="flex justify-between gap-4">
               <dt>Delivery fee</dt>
               <dd>{{ formatCheckoutMoney(order.deliveryFeeKobo) }}</dd>
@@ -1730,36 +1725,36 @@ const tabClass = (on: boolean) =>
             :href="order.traceabilityUrl"
             target="_blank"
             rel="noopener"
-            class="mt-5 inline-flex items-center gap-2 rounded-xl border border-farm-green px-4 py-3 text-sm font-bold text-farm-green"
+            class="mt-5 inline-flex items-center gap-2 rounded-sm border border-leaf px-4 py-3 text-sm font-bold text-leaf"
           >
             Open traceability record for Trovara-grown items →
           </a>
-          <p v-else-if="order.items.every((item) => item.provenance === 'trovara_sourced')" class="mt-5 text-xs text-slate-500">
+          <p v-else-if="order.items.every((item) => item.provenance === 'trovara_sourced')" class="mt-5 text-xs text-note">
             This order contains Trovara Sourced products from trusted farmers, so it does not have Trovara farm-lot traceability.
           </p>
-          <p v-else class="mt-5 text-xs text-slate-500">Your traceability link will appear here when the Trovara-grown lot is verified.</p>
+          <p v-else class="mt-5 text-xs text-note">Your traceability link will appear here when the Trovara-grown lot is verified.</p>
           <div class="mt-4 flex flex-wrap gap-3">
             <button
               v-if="order.checkoutTotalKobo != null && order.paymentStatus === 'unpaid' && ['pending', 'confirmed'].includes(order.status)"
               type="button"
-              class="rounded-xl bg-farm-green px-4 py-3 text-sm font-bold text-white disabled:opacity-50"
+              class="rounded-sm bg-action px-4 py-3 text-sm font-bold text-white disabled:opacity-50"
               :disabled="busy || loading"
               @click="checkRecordedOrder(order)"
             >Check payment</button>
-            <button type="button" class="rounded-xl border border-slate-700 px-4 py-3 text-sm font-bold text-os-fg disabled:opacity-50" :disabled="basketNeedsChoice || checkoutNeedsRecovery" @click="reorder(order)">Order again</button>
+            <button type="button" class="rounded-sm border border-field px-4 py-3 text-sm font-bold text-ink disabled:opacity-50" :disabled="basketNeedsChoice || checkoutNeedsRecovery" @click="reorder(order)">Order again</button>
           </div>
           <OrderDeliveryConfirmation :order="order" :confirm="confirmDelivery" />
         </article>
       </div>
-      <div v-else :class="cardClass" class="mt-6 text-center text-slate-500">No orders yet. Your first order will appear here.</div>
+      <div v-else :class="cardClass" class="mt-6 text-center text-note">No orders yet. Your first order will appear here.</div>
       </div>
     </section>
 
     <section v-else class="mx-auto max-w-3xl">
-      <h2 v-if="SHOP_STAGING" class="text-2xl font-black text-os-fg">
+      <h2 v-if="SHOP_STAGING" class="farm-title text-3xl sm:text-4xl text-ink">
         {{ telegramLinked ? 'Staging Telegram linked' : 'Connect staging Telegram' }}
       </h2>
-      <h2 v-else class="text-2xl font-black text-os-fg">
+      <h2 v-else class="farm-title text-3xl sm:text-4xl text-ink">
         {{ telegramLinked && whatsappLinked
           ? 'Telegram and WhatsApp linked'
           : telegramLinked
@@ -1768,14 +1763,14 @@ const tabClass = (on: boolean) =>
               ? 'WhatsApp linked'
               : 'Connect Telegram or WhatsApp' }}
       </h2>
-      <p class="mt-3 leading-7 text-slate-400">
+      <p class="mt-3 leading-7 text-note">
         <template v-if="SHOP_STAGING">Open a private chat with your dedicated staging Telegram bot. Then create a code and send</template>
         <template v-else>Website orders only appear in chat after you link. Create a code, open the Trovara customer bot on Telegram or WhatsApp, and send</template>
-        <code class="rounded-sm bg-slate-800 px-1.5 py-0.5 text-sm font-semibold text-os-fg">link YOURCODE</code>.
+        <code class="rounded-sm bg-muted px-1.5 py-0.5 text-sm font-semibold text-ink">link YOURCODE</code>.
       </p>
       <div v-if="account" :class="cardClass" class="mt-6">
-        <div v-if="hasLinkedChannels" class="rounded-2xl border border-farm-green/30 bg-farm-green/10 p-5" role="status">
-          <p class="text-lg font-black text-os-fg">
+        <div v-if="hasLinkedChannels" class="rounded-sm border border-leaf/30 bg-muted p-5" role="status">
+          <p class="text-lg font-semibold text-ink">
             <template v-if="telegramLinked && whatsappLinked">Telegram and WhatsApp are linked to this shop account.</template>
             <template v-else-if="telegramLinked">Telegram is linked to this shop account.</template>
             <template v-else-if="whatsappLinked">WhatsApp is linked to this shop account.</template>
@@ -1783,36 +1778,36 @@ const tabClass = (on: boolean) =>
           </p>
         </div>
         <div v-if="!hasLinkedChannels || showLinkForm || linkCode" class="mt-6">
-          <button v-if="!linkCode" type="button" class="rounded-xl bg-farm-green px-5 py-3 text-sm font-bold text-white" :disabled="busy" @click="createLinkCode">
+          <button v-if="!linkCode" type="button" class="rounded-sm bg-action px-5 py-3 text-sm font-bold text-white" :disabled="busy" @click="createLinkCode">
             {{ busy ? 'Creating…' : 'Create a secure link code' }}
           </button>
-          <div v-else class="rounded-2xl bg-slate-950 p-6">
-            <p class="text-xs font-bold uppercase tracking-wider text-slate-500">
+          <div v-else class="rounded-sm bg-paper p-6">
+            <p class="text-xs font-bold uppercase tracking-wider text-note">
               {{ SHOP_STAGING ? 'Send this exact message to your staging Telegram bot' : 'Send this exact message to the Trovara customer bot' }}
             </p>
             <div class="mt-3 flex flex-wrap items-center justify-between gap-4">
-              <code class="text-xl font-black text-farm-gold">link {{ linkCode }}</code>
-              <button type="button" class="rounded-xl bg-slate-800 px-4 py-2 text-sm font-bold" @click="copyLinkCommand">Copy</button>
+              <code class="text-xl font-semibold text-leaf">link {{ linkCode }}</code>
+              <button type="button" class="rounded-sm bg-muted px-4 py-2 text-sm font-bold" @click="copyLinkCommand">Copy</button>
             </div>
-            <p class="mt-3 text-xs text-slate-500">Expires {{ new Date(linkExpiry).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) }} and works once.</p>
+            <p class="mt-3 text-xs text-note">Expires {{ new Date(linkExpiry).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) }} and works once.</p>
             <div class="mt-5 flex flex-wrap gap-3">
-              <a v-if="TELEGRAM_ORDER_URL" :href="TELEGRAM_ORDER_URL" target="_blank" rel="noopener" class="rounded-xl bg-[#229ED9] px-4 py-3 text-sm font-bold text-white">Open Telegram</a>
-              <a v-if="!SHOP_STAGING" :href="buildWhatsAppLink(`link ${linkCode}`)" target="_blank" rel="noopener" class="rounded-xl bg-[#25D366] px-4 py-3 text-sm font-bold text-white">Open WhatsApp</a>
-              <button type="button" class="rounded-xl bg-slate-800 px-4 py-3 text-sm font-bold" :disabled="busy" @click="checkLinkStatus">
+              <a v-if="TELEGRAM_ORDER_URL" :href="TELEGRAM_ORDER_URL" target="_blank" rel="noopener" class="rounded-sm bg-action px-4 py-3 text-sm font-bold text-white">Open Telegram</a>
+              <a v-if="!SHOP_STAGING" :href="buildWhatsAppLink(`link ${linkCode}`)" target="_blank" rel="noopener" class="rounded-sm bg-action px-4 py-3 text-sm font-bold text-white">Open WhatsApp</a>
+              <button type="button" class="rounded-sm bg-muted px-4 py-3 text-sm font-bold" :disabled="busy" @click="checkLinkStatus">
                 {{ busy ? 'Checking…' : "I've sent it. Check status" }}
               </button>
             </div>
           </div>
         </div>
       </div>
-      <div v-else :class="cardClass" class="mt-6 text-slate-400">Create an account or sign in below before linking a chat.</div>
+      <div v-else :class="cardClass" class="mt-6 text-note">Create an account or sign in below before linking a chat.</div>
     </section>
 
-    <section id="shop-account" :class="cardClass" class="mx-auto mt-12 max-w-3xl">
+    <section id="shop-account" class="mx-auto mt-16 max-w-3xl">
       <div
         v-if="authError || authNotice"
-        class="mb-6 rounded-2xl border px-5 py-4 text-sm font-semibold"
-        :class="authError ? 'border-red-500/30 bg-red-500/10 text-red-300' : 'border-farm-green/30 bg-farm-green/10 text-farm-green'"
+        class="mb-6 rounded-sm border px-5 py-4 text-sm font-semibold"
+        :class="authError ? 'border-error/35 bg-error/10 text-error' : 'border-leaf/30 bg-muted text-leaf'"
         role="alert"
       >
         {{ authError || authNotice }}
@@ -1820,124 +1815,119 @@ const tabClass = (on: boolean) =>
       <template v-if="account">
         <div class="flex flex-wrap items-center justify-between gap-4">
           <div>
-            <p class="text-xs font-black uppercase tracking-wider text-farm-green">Signed in</p>
-            <h2 class="mt-1 text-2xl font-black text-os-fg">{{ account.name }}</h2>
-            <p class="mt-1 text-sm text-slate-400">{{ account.email }}</p>
+            <p class="text-xs font-semibold uppercase tracking-wider text-leaf">Signed in</p>
+            <h2 class="mt-1 farm-title text-3xl sm:text-4xl text-ink">{{ account.name }}</h2>
+            <p class="mt-1 text-sm text-note">{{ account.email }}</p>
           </div>
-          <button type="button" class="rounded-xl border border-slate-700 px-4 py-3 text-sm font-bold" :disabled="busy || loading" @click="logout">Sign out</button>
+          <button type="button" class="rounded-sm border border-field px-4 py-3 text-sm font-bold" :disabled="busy || loading" @click="logout">Sign out</button>
         </div>
       </template>
       <template v-else-if="authMode === 'forgot'">
         <div class="flex items-start justify-between gap-4">
           <div>
-            <p class="text-xs font-black uppercase tracking-wider text-farm-green">Reset password</p>
-            <h2 class="mt-1 text-2xl font-black text-os-fg">Forgot your password?</h2>
+            <p class="text-xs font-semibold uppercase tracking-wider text-leaf">Reset password</p>
+            <h2 class="mt-1 farm-title text-3xl sm:text-4xl text-ink">Forgot your password?</h2>
           </div>
-          <button type="button" class="text-sm font-bold text-farm-green" @click="setAuthMode('login')">Back to sign in</button>
+          <button type="button" class="text-sm font-bold text-leaf" @click="setAuthMode('login')">Back to sign in</button>
         </div>
         <form class="mt-6 grid gap-4" @submit.prevent="submitForgotPassword">
-          <label class="text-sm font-bold text-os-fg">Email<input v-model="authForm.email" required type="email" autocomplete="email" :class="fieldClass" /></label>
-          <button type="submit" class="rounded-xl bg-farm-green py-3 text-sm font-bold text-white" :disabled="busy">{{ busy ? 'Sending…' : 'Send reset link' }}</button>
+          <label class="text-sm font-bold text-ink">Email<input v-model="authForm.email" required type="email" autocomplete="email" :class="fieldClass" /></label>
+          <button type="submit" class="rounded-sm bg-action py-3 text-sm font-bold text-white" :disabled="busy">{{ busy ? 'Sending…' : 'Send reset link' }}</button>
         </form>
       </template>
       <template v-else>
-        <div class="flex items-start justify-between gap-4">
-          <div>
-            <p class="text-xs font-black uppercase tracking-wider text-farm-green">Customer account</p>
-            <h2 id="shop-account-heading" class="mt-1 text-2xl font-black text-os-fg" tabindex="-1">{{ authMode === 'login' ? 'Sign in to Trovara Shop' : 'Create your account' }}</h2>
-          </div>
-          <button type="button" class="text-sm font-bold text-farm-green" @click="setAuthMode(authMode === 'login' ? 'register' : 'login')">
-            {{ authMode === 'login' ? 'Create account' : 'I have an account' }}
-          </button>
-        </div>
-        <div v-if="needsVerification" class="mt-5 rounded-2xl border border-farm-green/30 bg-farm-green/10 p-5">
-          <p class="text-sm font-bold text-farm-green">Email verification required</p>
-          <p class="mt-2 text-sm leading-6 text-slate-400">Check your inbox for a verification link. If you didn't receive it, enter your email and we'll send it again.</p>
-          <button type="button" class="mt-4 rounded-xl bg-farm-green px-4 py-2 text-sm font-bold text-white" :disabled="busy || !authForm.email" @click="resendVerification">
+        <h2 id="shop-account-heading" class="mt-1 farm-title text-3xl sm:text-4xl text-ink" tabindex="-1">{{ authMode === 'login' ? 'Sign in to Trovara Shop' : 'Create your account' }}</h2>
+        <div v-if="needsVerification" class="mt-5 rounded-sm border border-leaf/30 bg-muted p-5">
+          <p class="text-sm font-bold text-leaf">Email verification required</p>
+          <p class="mt-2 text-sm leading-6 text-note">Check your inbox for a verification link. If you didn't receive it, enter your email and we'll send it again.</p>
+          <button type="button" class="mt-4 rounded-sm bg-action px-4 py-2 text-sm font-bold text-white" :disabled="busy || !authForm.email" @click="resendVerification">
             {{ busy ? 'Sending…' : 'Resend verification' }}
           </button>
         </div>
         <form class="mt-6 grid gap-4 sm:grid-cols-2" @submit.prevent="submitAuth">
-          <label v-if="authMode === 'register'" class="text-sm font-bold text-os-fg">Name<input v-model="authForm.name" required minlength="2" autocomplete="name" :class="fieldClass" /></label>
-          <label class="text-sm font-bold text-os-fg">Email<input v-model="authForm.email" required type="email" autocomplete="email" :class="fieldClass" /></label>
-          <label v-if="authMode === 'register'" class="text-sm font-bold text-os-fg">Phone <span class="font-normal text-slate-500">(optional)</span><input v-model="authForm.phone" type="tel" autocomplete="tel" :class="fieldClass" /></label>
-          <label class="text-sm font-bold text-os-fg">Password<input v-model="authForm.password" required type="password" minlength="8" :autocomplete="authMode === 'register' ? 'new-password' : 'current-password'" :class="fieldClass" /></label>
-          <button type="submit" class="rounded-xl bg-farm-green py-3 text-sm font-bold text-white sm:col-span-2" :disabled="busy || loading">
+          <label v-if="authMode === 'register'" class="text-sm font-bold text-ink">Name<input v-model="authForm.name" required minlength="2" autocomplete="name" :class="fieldClass" /></label>
+          <label class="text-sm font-bold text-ink">Email<input v-model="authForm.email" required type="email" autocomplete="email" :class="fieldClass" /></label>
+          <label v-if="authMode === 'register'" class="text-sm font-bold text-ink">Phone <span class="font-normal text-note">(optional)</span><input v-model="authForm.phone" type="tel" autocomplete="tel" :class="fieldClass" /></label>
+          <label class="text-sm font-bold text-ink">Password<input v-model="authForm.password" required type="password" minlength="8" :autocomplete="authMode === 'register' ? 'new-password' : 'current-password'" :class="fieldClass" /></label>
+          <button type="submit" class="rounded-sm bg-action py-3 text-sm font-bold text-white sm:col-span-2" :disabled="busy || loading">
             {{ busy ? 'Please wait…' : authMode === 'login' ? 'Sign in' : 'Create account' }}
           </button>
         </form>
         <div class="mt-4 flex flex-wrap items-center justify-between gap-2 text-sm">
-          <button type="button" class="font-bold text-farm-green hover:underline" @click="setAuthMode('forgot')">Forgot password?</button>
-          <p class="text-slate-500">
-            <button type="button" class="font-bold text-farm-green hover:underline" @click="setAuthMode(authMode === 'login' ? 'register' : 'login')">
-              {{ authMode === 'login' ? 'Create an account' : 'Sign in' }}
+          <button type="button" class="font-bold text-leaf hover:underline" @click="setAuthMode('forgot')">Forgot password?</button>
+          <p class="text-note">
+            <button type="button" class="font-semibold text-leaf hover:underline" @click="setAuthMode(authMode === 'login' ? 'register' : 'login')">
+              {{ authMode === 'login' ? 'Create an account' : 'I have an account' }}
             </button>
           </p>
         </div>
       </template>
     </section>
 
-    <button
-      v-if="!loading && (products.length || cartNeedsReview)"
-      ref="cartButton"
-      type="button"
-      class="fixed right-[max(1rem,env(safe-area-inset-right))] bottom-[max(1rem,env(safe-area-inset-bottom))] z-40 inline-flex min-h-12 items-center gap-2 rounded-full border border-farm-green bg-farm-green-dark px-4 py-2 text-sm font-bold text-white shadow-xl hover:bg-farm-green focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-farm-green"
-      aria-controls="shop-cart"
-      aria-haspopup="dialog"
-      :aria-expanded="cartOpen"
-      :aria-label="`${cartNeedsReview ? 'Review cart' : 'Cart'}, ${cartCountLabel}`"
-      @click="openCart"
-    >
-      <svg class="size-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <path d="M2 3h3l2.4 12h12l2-8H6" />
-        <circle cx="9" cy="20" r="1" />
-        <circle cx="18" cy="20" r="1" />
-      </svg>
-      <span>{{ cartNeedsReview ? 'Review cart' : 'Cart' }}</span>
-      <span class="min-w-6 rounded-full bg-black/25 px-1.5 py-0.5 text-center tabular-nums" aria-hidden="true">{{ cartCount }}</span>
-    </button>
+    <Teleport :to="cartTarget || 'body'" :disabled="!cartTarget">
+      <button
+        v-if="!loading && (products.length || cartNeedsReview)"
+        ref="cartButton"
+        type="button"
+        class="inline-flex min-h-11 items-center gap-1.5 rounded-sm bg-action px-2.5 text-sm font-semibold text-white hover:bg-action-hover sm:gap-2 sm:px-4"
+        aria-controls="shop-cart"
+        aria-haspopup="dialog"
+        :aria-expanded="cartOpen"
+        :aria-label="`${cartNeedsReview ? 'Review cart' : 'Cart'}, ${cartCountLabel}`"
+        @click="openCart"
+      >
+        <svg class="size-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M2 3h3l2.4 12h12l2-8H6" />
+          <circle cx="9" cy="20" r="1" />
+          <circle cx="18" cy="20" r="1" />
+        </svg>
+        <span class="hidden sm:inline">{{ cartNeedsReview ? 'Review cart' : 'Cart' }}</span>
+        <span v-if="cartNeedsReview" aria-hidden="true" class="sm:hidden">!</span>
+        <span v-else class="tabular-nums" aria-hidden="true">{{ cartCount }}</span>
+      </button>
+    </Teleport>
     <p v-if="!cartOpen" class="sr-only" role="status">Cart: {{ cartCountLabel }}</p>
 
     <dialog
       id="shop-cart"
       ref="cartDrawer"
       aria-labelledby="shop-cart-title"
-      class="fixed inset-y-0 right-0 left-auto m-0 h-dvh max-h-none w-full max-w-md overflow-hidden border-l border-slate-800 bg-slate-900 text-os-fg shadow-2xl backdrop:bg-black/60"
+      class="fixed inset-y-0 right-0 left-auto m-0 h-dvh max-h-none w-full max-w-md overflow-hidden border-l border-rule bg-surface text-ink shadow-lg backdrop:bg-black/60"
       @cancel.prevent="closeCart()"
       @click.self="closeCart()"
     >
       <div v-if="cartOpen" class="flex h-full min-h-0 flex-col">
-        <header class="flex shrink-0 items-center justify-between gap-4 border-b border-slate-800 px-5 py-4">
+        <header class="flex shrink-0 items-center justify-between gap-4 border-b border-rule px-5 py-4">
           <div>
-            <h2 id="shop-cart-title" tabindex="-1" class="text-xl font-black">Your cart</h2>
-            <p class="mt-1 text-sm text-slate-400" role="status">{{ cartCountLabel }}</p>
+            <h2 id="shop-cart-title" tabindex="-1" class="farm-title text-3xl">Your cart</h2>
+            <p class="mt-1 text-sm text-note" role="status">{{ cartCountLabel }}</p>
           </div>
-          <button type="button" class="grid size-11 place-items-center rounded-xl border border-slate-700 text-xl hover:bg-slate-800" aria-label="Close cart" @click="closeCart()">×</button>
+          <button type="button" class="grid size-11 place-items-center rounded-sm border border-field text-xl hover:bg-muted" aria-label="Close cart" @click="closeCart()">×</button>
         </header>
         <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-3">
-          <div v-if="familyBasketActive" class="mb-1 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-slate-800 pb-2">
+          <div v-if="familyBasketActive" class="mb-1 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-rule pb-2">
             <p class="text-sm font-bold">Family Basket</p>
             <button
               type="button"
-              class="min-h-11 px-1 text-sm font-semibold text-slate-400 underline hover:text-os-fg disabled:opacity-40"
+              class="min-h-11 px-1 text-sm font-semibold text-note underline hover:text-ink disabled:opacity-40"
               :disabled="basketNeedsChoice"
               @click="removeFamilyBasket"
             >Remove Family Basket</button>
           </div>
-          <ul v-if="cartLines.length" aria-label="Cart items" class="divide-y divide-slate-800">
+          <ul v-if="cartLines.length" aria-label="Cart items" class="divide-y divide-rule">
             <li v-for="line in cartLines" :key="line.product.id" class="py-4 text-sm">
               <div class="flex items-start justify-between gap-3">
                 <div>
                   <h3 class="font-bold">{{ line.product.name }}</h3>
-                  <p class="mt-1 text-slate-400">{{ formatShopPrice(line.product.priceKobo, line.product.currency) }} per {{ line.product.unit }}</p>
+                  <p class="mt-1 text-note">{{ formatShopPrice(line.product.priceKobo, line.product.currency) }} per {{ line.product.unit }}</p>
                 </div>
                 <p class="shrink-0 font-bold">{{ formatShopPrice(line.product.priceKobo * line.quantity, line.product.currency) }}</p>
               </div>
               <div class="mt-3 flex flex-wrap items-center justify-between gap-2">
-                <div class="inline-flex items-center rounded-xl border border-slate-700">
+                <div class="inline-flex items-center rounded-sm border border-field">
                   <button
                     type="button"
-                    class="size-11 text-xl hover:bg-slate-800 disabled:opacity-40"
+                    class="size-11 text-xl hover:bg-muted disabled:opacity-40"
                     :aria-label="`Decrease ${line.product.name} quantity`"
                     :disabled="basketNeedsChoice || line.quantity <= minimumQuantity(line.product.id)"
                     @click="setCartQuantity(line.product.id, line.quantity - 1)"
@@ -1945,17 +1935,17 @@ const tabClass = (on: boolean) =>
                   <span class="min-w-20 px-1 text-center font-semibold tabular-nums">{{ line.quantity }} {{ line.product.unit }}</span>
                   <button
                     type="button"
-                    class="size-11 text-xl hover:bg-slate-800 disabled:opacity-40"
+                    class="size-11 text-xl hover:bg-muted disabled:opacity-40"
                     :aria-label="`Increase ${line.product.name} quantity`"
                     :disabled="basketNeedsChoice || line.quantity >= 100"
                     @click="setCartQuantity(line.product.id, line.quantity + 1)"
                   >+</button>
                 </div>
-                <span v-if="minimumQuantity(line.product.id)" class="text-xs text-slate-400">Standard Family Basket item</span>
+                <span v-if="minimumQuantity(line.product.id)" class="text-xs text-note">Standard Family Basket item</span>
                 <button
                   v-else
                   type="button"
-                  class="min-h-11 px-2 text-sm font-semibold text-slate-400 underline hover:text-os-fg disabled:opacity-40"
+                  class="min-h-11 px-2 text-sm font-semibold text-note underline hover:text-ink disabled:opacity-40"
                   :aria-label="`Remove ${line.product.name} from cart`"
                   :disabled="basketNeedsChoice"
                   @click="setCartQuantity(line.product.id, 0)"
@@ -1963,102 +1953,102 @@ const tabClass = (on: boolean) =>
               </div>
             </li>
           </ul>
-          <p v-else class="my-4 rounded-2xl bg-slate-950 p-5 text-sm leading-6 text-slate-400">Your cart is empty.</p>
-          <p v-if="account && hasLinkedChannels && cartLines.length && !basketNeedsChoice && !basketSyncError" class="mt-3 text-xs leading-5 text-slate-500">
+          <p v-else class="my-4 rounded-sm bg-paper p-5 text-sm leading-6 text-note">Your cart is empty.</p>
+          <p v-if="account && hasLinkedChannels && cartLines.length && !basketNeedsChoice && !basketSyncError" class="mt-3 text-xs leading-5 text-note">
             {{ SHOP_STAGING ? 'Your linked staging Telegram bot can use the basket saved to your account.' : 'Your linked WhatsApp or Telegram bot can use the basket saved to your account.' }}
           </p>
-          <p v-if="basketAvailabilityNotice" role="status" class="mt-3 text-sm leading-5 text-slate-400">
+          <p v-if="basketAvailabilityNotice" role="status" class="mt-3 text-sm leading-5 text-note">
             Some items from your basket are currently unavailable. Review the items shown before checkout.
           </p>
-          <div v-if="basketNeedsChoice || basketSyncError" class="mt-4 rounded-xl border border-slate-700 p-4 text-sm leading-6">
+          <div v-if="basketNeedsChoice || basketSyncError" class="mt-4 rounded-sm border border-field p-4 text-sm leading-6">
             <p v-if="restoringBasket" role="status">Checking your saved basket…</p>
             <template v-else-if="savedAccountBasket">
               <p>You have a different basket saved to your account ({{ savedAccountBasket.items.reduce((total, item) => total + item.quantity, 0) }} items). Choose which basket to continue with.</p>
               <div class="mt-2 flex flex-wrap gap-x-4">
-                <button type="button" class="min-h-11 font-bold text-farm-green underline disabled:opacity-50" :disabled="!cartCount" @click="useGuestBasket">Use this device’s basket</button>
-                <button type="button" class="min-h-11 font-bold text-farm-green underline" @click="useSavedAccountBasket">Use saved account basket</button>
+                <button type="button" class="min-h-11 font-bold text-leaf underline disabled:opacity-50" :disabled="!cartCount" @click="useGuestBasket">Use this device’s basket</button>
+                <button type="button" class="min-h-11 font-bold text-leaf underline" @click="useSavedAccountBasket">Use saved account basket</button>
               </div>
             </template>
             <template v-else-if="basketRestoreError">
               <p role="alert">We couldn’t check your saved account basket.</p>
-              <button type="button" class="min-h-11 font-bold text-farm-green underline" @click="restoreAccountBasket">Try again</button>
+              <button type="button" class="min-h-11 font-bold text-leaf underline" @click="restoreAccountBasket">Try again</button>
             </template>
             <template v-else-if="guestBasketNeedsReview">
-              <button type="button" class="min-h-11 font-bold text-farm-green underline" @click="useGuestBasket">
+              <button type="button" class="min-h-11 font-bold text-leaf underline" @click="useGuestBasket">
                 {{ cartCount ? 'Keep available items' : 'Start a new basket' }}
               </button>
             </template>
             <template v-else>
               <p role="alert">We couldn’t save your basket to your account.</p>
-              <button type="button" class="min-h-11 font-bold text-farm-green underline" :disabled="familyBasketNeedsReview" @click="syncBasket">Retry saving basket</button>
+              <button type="button" class="min-h-11 font-bold text-leaf underline" :disabled="familyBasketNeedsReview" @click="syncBasket">Retry saving basket</button>
             </template>
           </div>
-          <div v-if="familyBasketNeedsReview && !basketNeedsChoice" id="family-basket-review" tabindex="-1" class="mt-5 rounded-xl border border-farm-gold/35 bg-farm-gold/10 p-4 text-sm leading-6">
+          <div v-if="familyBasketNeedsReview && !basketNeedsChoice" id="family-basket-review" tabindex="-1" class="mt-5 rounded-sm border border-rule bg-muted p-4 text-sm leading-6">
             <template v-if="familyBasketProducts.length">
               <p>The standard Family Basket contents have changed. Check the new quantities before checkout.</p>
-              <button type="button" class="mt-2 min-h-11 font-bold text-farm-green underline" @click="buildFamilyBasket">Update Family Basket</button>
+              <button type="button" class="mt-2 min-h-11 font-bold text-leaf underline" @click="buildFamilyBasket">Update Family Basket</button>
             </template>
             <template v-else>
               <p>The Family Basket is temporarily unavailable. You can keep the individual products still available in your basket.</p>
-              <button type="button" class="mt-2 min-h-11 font-bold text-farm-green underline" @click="keepIndividualProducts">Keep individual products</button>
+              <button type="button" class="mt-2 min-h-11 font-bold text-leaf underline" @click="keepIndividualProducts">Keep individual products</button>
             </template>
           </div>
-          <div v-if="!SHOP_STAGING" class="mt-5 border-t border-slate-800 pt-4 pb-2">
-            <p class="text-xs font-bold text-slate-400">Or continue with a chat assistant</p>
+          <div v-if="!SHOP_STAGING" class="mt-5 border-t border-rule pt-4 pb-2">
+            <p class="text-xs font-bold text-note">Questions about your order?</p>
             <div class="mt-2 grid gap-2" :class="TELEGRAM_ORDER_URL ? 'grid-cols-2' : 'grid-cols-1'">
-              <a :href="buildWhatsAppLink(products.length ? 'Hi Trovara Farm, I would like help with products currently in the farm shop.' : 'Hi Trovara Farm, I would like waitlist updates and to prepare a shop account before harvest checkout opens.')" target="_blank" rel="noopener" class="rounded-xl bg-[#25D366] px-3 py-3 text-center text-xs font-bold text-white">WhatsApp</a>
-              <a v-if="TELEGRAM_ORDER_URL" :href="TELEGRAM_ORDER_URL" target="_blank" rel="noopener" class="rounded-xl bg-[#229ED9] px-3 py-3 text-center text-xs font-bold text-white">Telegram</a>
+              <a :href="buildWhatsAppLink(products.length ? 'Hi Trovara Farm, I would like help with products currently in the farm shop.' : 'Hi Trovara Farm, I would like waitlist updates and to prepare a shop account before harvest checkout opens.')" target="_blank" rel="noopener" class="rounded-sm border border-field px-3 py-3 text-center text-sm font-semibold hover:bg-muted">WhatsApp</a>
+              <a v-if="TELEGRAM_ORDER_URL" :href="TELEGRAM_ORDER_URL" target="_blank" rel="noopener" class="rounded-sm border border-field px-3 py-3 text-center text-sm font-semibold hover:bg-muted">Telegram</a>
             </div>
           </div>
         </div>
-        <footer class="shrink-0 border-t border-slate-800 px-5 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+        <footer class="shrink-0 border-t border-rule px-5 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
           <div class="flex items-baseline justify-between gap-4">
             <span class="font-bold">Subtotal</span>
-            <strong class="text-xl text-farm-green">{{ cartTotalKobo > 0 ? formatCheckoutMoney(cartTotalKobo) : formatShopPrice(cartTotalKobo) }}</strong>
+            <strong class="text-xl text-leaf">{{ cartTotalKobo > 0 ? formatCheckoutMoney(cartTotalKobo) : formatShopPrice(cartTotalKobo) }}</strong>
           </div>
-          <p v-if="cartCount" class="mt-1 text-xs text-slate-400">Delivery calculated at checkout.</p>
-          <button type="button" class="mt-4 min-h-11 w-full rounded-xl bg-farm-green px-4 text-sm font-bold text-white hover:bg-farm-green-dark disabled:cursor-not-allowed disabled:opacity-50" :disabled="!cartCount || familyBasketNeedsReview || basketNeedsChoice || checkoutNeedsRecovery" @click="checkoutFromCart">Continue to checkout</button>
+          <p v-if="cartCount" class="mt-1 text-xs text-note">Delivery calculated at checkout.</p>
+          <button type="button" class="mt-4 min-h-11 w-full rounded-sm bg-action px-4 text-sm font-bold text-white hover:bg-action-hover disabled:cursor-not-allowed disabled:opacity-50" :disabled="!cartCount || familyBasketNeedsReview || basketNeedsChoice || checkoutNeedsRecovery" @click="checkoutFromCart">Continue to checkout</button>
         </footer>
       </div>
     </dialog>
 
     <div v-if="showCheckout" role="dialog" aria-modal="true" aria-labelledby="checkout-review-title" class="fixed inset-0 z-80 grid place-items-center overflow-y-auto bg-black/70 p-4" @click.self="closeCheckout" @keydown="checkoutKeydown">
-      <form ref="checkoutDialog" class="my-auto max-h-[calc(100dvh-2rem)] w-full max-w-lg overflow-y-auto rounded-2xl border border-slate-800 bg-slate-900 p-5 shadow-2xl sm:p-8" @submit.prevent="submitCheckout">
+      <form ref="checkoutDialog" class="my-auto max-h-[calc(100dvh-2rem)] w-full max-w-lg overflow-y-auto rounded-sm border border-rule bg-surface p-5 shadow-lg sm:p-8" @submit.prevent="submitCheckout">
         <div class="flex items-start justify-between gap-4">
-          <h2 id="checkout-review-title" tabindex="-1" class="mt-1 text-2xl font-black text-os-fg">{{ checkoutNeedsRecovery ? 'Check previous checkout' : checkoutQuote ? 'Review your order' : 'Complete your order' }}</h2>
-          <button type="button" class="grid h-11 w-11 place-items-center rounded-xl border border-slate-700 disabled:opacity-50" aria-label="Close checkout" :disabled="busy" @click="closeCheckout">×</button>
+          <h2 id="checkout-review-title" tabindex="-1" class="mt-1 farm-title text-3xl sm:text-4xl text-ink">{{ checkoutNeedsRecovery ? 'Check previous checkout' : checkoutQuote ? 'Review your order' : 'Complete your order' }}</h2>
+          <button type="button" class="grid h-11 w-11 shrink-0 place-items-center rounded-sm border border-field disabled:opacity-50" aria-label="Close checkout" :disabled="busy" @click="closeCheckout">×</button>
         </div>
-        <p v-if="checkoutNeedsRecovery" role="status" class="mt-4 text-sm leading-6 text-slate-400">
+        <p v-if="checkoutNeedsRecovery" role="status" class="mt-4 text-sm leading-6 text-note">
           {{ checkoutRecoveryMessage || 'Check the order status before trying to place this checkout again.' }}
         </p>
         <template v-else-if="checkoutQuote && reviewedOrder">
-          <div class="mt-5 rounded-xl border border-slate-700 p-4 text-sm leading-6">
-            <p class="font-bold text-os-fg">{{ checkoutQuote.deliveryAreaLabel }} · {{ checkoutQuote.deliverySlotLabel }}</p>
+          <div class="mt-5 rounded-sm border border-field p-4 text-sm leading-6">
+            <p class="font-bold text-ink">{{ checkoutQuote.deliveryAreaLabel }} · {{ checkoutQuote.deliverySlotLabel }}</p>
             <p>{{ formatDeliveryDate(checkoutQuote.deliveryDate) }} · {{ checkoutQuote.deliveryStartTime.slice(0, 5) }}–{{ checkoutQuote.deliveryEndTime.slice(0, 5) }} WAT</p>
-            <p class="break-words text-slate-400">{{ reviewedOrder.address }}</p>
+            <p class="break-words text-note">{{ reviewedOrder.address }}</p>
           </div>
-          <ul class="mt-5 divide-y divide-slate-800 text-sm" aria-label="Basket items">
+          <ul class="mt-5 divide-y divide-rule text-sm" aria-label="Basket items">
             <li v-for="line in checkoutQuote.items" :key="line.productId" class="flex justify-between gap-4 py-2">
               <span>
-                <span class="font-bold text-os-fg">{{ line.name }}</span>
-                <span class="block text-slate-400">{{ line.quantity }} {{ line.unit }} × {{ formatCheckoutMoney(line.unitPriceKobo) }}</span>
+                <span class="font-bold text-ink">{{ line.name }}</span>
+                <span class="block text-note">{{ line.quantity }} {{ line.unit }} × {{ formatCheckoutMoney(line.unitPriceKobo) }}</span>
               </span>
               <span>{{ formatCheckoutMoney(line.lineTotalKobo) }}</span>
             </li>
           </ul>
-          <dl class="mt-4 space-y-2 border-t border-slate-800 pt-4 text-sm">
+          <dl class="mt-4 space-y-2 border-t border-rule pt-4 text-sm">
             <div class="flex justify-between gap-4"><dt>Products</dt><dd>{{ formatCheckoutMoney(checkoutQuote.subtotalKobo) }}</dd></div>
             <div class="flex justify-between gap-4"><dt>Delivery fee</dt><dd>{{ formatCheckoutMoney(checkoutQuote.deliveryFeeKobo) }}</dd></div>
-            <div class="flex justify-between gap-4 text-base font-black text-farm-green"><dt>Total to pay</dt><dd>{{ formatCheckoutMoney(checkoutQuote.totalKobo) }}</dd></div>
+            <div class="flex justify-between gap-4 text-base font-semibold text-leaf"><dt>Total to pay</dt><dd>{{ formatCheckoutMoney(checkoutQuote.totalKobo) }}</dd></div>
           </dl>
-          <p v-if="reviewedOrder.recurrenceFrequency" class="mt-4 text-sm leading-6 text-slate-400">A {{ reviewedOrder.recurrenceFrequency }} checkout reminder will be saved.</p>
-          <button type="button" class="mt-4 min-h-11 font-bold text-farm-green underline disabled:opacity-50" :disabled="busy" @click="backToDeliveryDetails">Edit delivery details</button>
+          <p v-if="reviewedOrder.recurrenceFrequency" class="mt-4 text-sm leading-6 text-note">A {{ reviewedOrder.recurrenceFrequency }} checkout reminder will be saved.</p>
+          <button type="button" class="mt-4 min-h-11 font-bold text-leaf underline disabled:opacity-50" :disabled="busy" @click="backToDeliveryDetails">Edit delivery details</button>
         </template>
-        <fieldset v-else :disabled="busy || loading || refreshingCatalog">
-        <label class="mt-6 block text-sm font-bold text-os-fg">Delivery address<textarea v-model="checkoutForm.address" autocomplete="street-address" required minlength="5" maxlength="500" rows="4" :class="fieldClass" class="py-3" /></label>
-        <label class="mt-4 block text-sm font-bold text-os-fg">Delivery phone <span class="font-normal text-slate-500">(optional)</span><input v-model="checkoutForm.phone" autocomplete="tel" type="tel" minlength="7" maxlength="30" :class="fieldClass" /></label>
+        <fieldset v-else class="min-w-0" :disabled="busy || loading || refreshingCatalog">
+        <label class="mt-6 block text-sm font-bold text-ink">Delivery address<textarea v-model="checkoutForm.address" autocomplete="street-address" required minlength="5" maxlength="500" rows="4" :class="fieldClass" class="py-3" /></label>
+        <label class="mt-4 block text-sm font-bold text-ink">Delivery phone <span class="font-normal text-note">(optional)</span><input v-model="checkoutForm.phone" autocomplete="tel" type="tel" minlength="7" maxlength="30" :class="fieldClass" /></label>
         <div v-if="checkoutPilot?.enabled" class="mt-4">
-          <label class="block text-sm font-bold text-os-fg">
+          <label class="block text-sm font-bold text-ink">
             Delivery area
             <select v-model="checkoutForm.deliveryAreaId" required :class="fieldClass">
               <option value="" disabled>Choose your delivery area</option>
@@ -2068,13 +2058,13 @@ const tabClass = (on: boolean) =>
             </select>
           </label>
           <div role="status">
-            <p v-if="deliveryFeeEstimateKobo !== null" class="mt-2 text-sm text-slate-400">
-              Estimated delivery fee <strong class="text-os-fg">{{ formatCheckoutMoney(deliveryFeeEstimateKobo) }}</strong>
+            <p v-if="deliveryFeeEstimateKobo !== null" class="mt-2 text-sm text-note">
+              Estimated delivery fee <strong class="text-ink">{{ formatCheckoutMoney(deliveryFeeEstimateKobo) }}</strong>
             </p>
           </div>
         </div>
-        <div v-if="checkoutDeliverySlots.length" class="mt-4 grid gap-4 sm:grid-cols-2">
-          <label class="block text-sm font-bold text-os-fg">
+        <div v-if="checkoutDeliverySlots.length" class="mt-4 grid min-w-0 grid-cols-1 gap-4">
+          <label class="block text-sm font-bold text-ink">
             Delivery window
             <select
               v-model="checkoutForm.deliverySlotId"
@@ -2084,23 +2074,23 @@ const tabClass = (on: boolean) =>
             >
               <option value="" disabled>Select a delivery window</option>
               <option v-for="slot in checkoutDeliverySlots" :key="slot.id" :value="slot.id">
-                {{ slot.label }} · {{ formatDeliveryHours(slot) }}<template v-if="deliveryTimeZone"> WAT</template>
+                {{ formatDeliveryHours(slot) }}<template v-if="deliveryTimeZone"> WAT</template> · {{ slot.label }}
               </option>
             </select>
           </label>
-          <label class="block text-sm font-bold text-os-fg">
+          <label class="block text-sm font-bold text-ink">
             Delivery date
             <input v-model="checkoutForm.deliveryDate" required type="date" :min="checkoutDeliverySlot?.nextDeliveryDate ?? undefined" :class="fieldClass" />
           </label>
         </div>
-        <p v-if="checkoutAreaMissing && !checkoutError" class="mt-4 text-sm leading-6 text-slate-400">
+        <p v-if="checkoutAreaMissing && !checkoutError" class="mt-4 text-sm leading-6 text-note">
           Online checkout is temporarily unavailable. Check availability and try again.
         </p>
-        <p v-else-if="checkoutWindowMissing && !checkoutError" class="mt-4 text-sm leading-6 text-slate-400">
+        <p v-else-if="checkoutWindowMissing && !checkoutError" class="mt-4 text-sm leading-6 text-note">
           Check the current delivery windows and choose a date before placing your order.
         </p>
-        <label class="mt-4 block text-sm font-bold text-os-fg">
-          Repeat this basket <span class="font-normal text-slate-500">(optional)</span>
+        <label class="mt-4 block text-sm font-bold text-ink">
+          Repeat this basket <span class="font-normal text-note">(optional)</span>
           <select v-model="checkoutForm.recurrenceFrequency" :class="fieldClass">
             <option value="">One-time order</option>
             <option value="weekly">Every week</option>
@@ -2108,23 +2098,23 @@ const tabClass = (on: boolean) =>
             <option value="monthly">Every month</option>
           </select>
         </label>
-        <p v-if="checkoutForm.recurrenceFrequency" class="mt-3 rounded-xl border border-farm-gold/30 bg-farm-gold/10 p-4 text-xs leading-5 text-slate-300">
-          We will prepare the same basket as a future checkout reminder. Nothing is charged or ordered automatically: you must review and approve every repeat order.
+        <p v-if="checkoutForm.recurrenceFrequency" class="mt-3 rounded-sm border border-rule bg-muted p-4 text-xs leading-5 text-note">
+          We’ll remind you to review this basket. You approve each repeat order before we place it or charge you.
         </p>
-        <div v-if="!checkoutPilot?.enabled" class="mt-6 flex items-center justify-between border-t border-slate-800 pt-5">
+        <div v-if="!checkoutPilot?.enabled" class="mt-6 flex items-center justify-between border-t border-rule pt-5">
           <span class="font-bold">Estimated total</span>
-          <strong class="text-xl text-farm-green">{{ formatShopPrice(cartTotalKobo) }}</strong>
+          <strong class="text-xl text-leaf">{{ formatShopPrice(cartTotalKobo) }}</strong>
         </div>
         </fieldset>
-        <p v-if="checkoutError" role="alert" class="mt-4 rounded-xl border border-red-400/35 bg-red-400/10 p-4 text-sm leading-6 text-red-200">{{ checkoutError }}</p>
-        <button v-if="!checkoutNeedsRecovery && (checkoutNeedsRefresh || (!checkoutQuote && (checkoutWindowMissing || checkoutAreaMissing)))" type="button" class="mt-2 min-h-11 font-bold text-farm-green underline" :disabled="busy || refreshingCatalog" @click="refreshCatalog">
+        <p v-if="checkoutError" role="alert" class="mt-4 rounded-sm border border-error/35 bg-error/10 p-4 text-sm leading-6 text-error">{{ checkoutError }}</p>
+        <button v-if="!checkoutNeedsRecovery && (checkoutNeedsRefresh || (!checkoutQuote && (checkoutWindowMissing || checkoutAreaMissing)))" type="button" class="mt-2 min-h-11 font-bold text-leaf underline" :disabled="busy || refreshingCatalog" @click="refreshCatalog">
           {{ refreshingCatalog ? 'Checking…' : 'Check availability' }}
         </button>
-        <button v-if="checkoutNeedsRecovery" type="button" class="mt-5 w-full rounded-xl bg-farm-green py-3 text-sm font-bold text-white disabled:opacity-50" :disabled="busy" @click="checkPendingCheckout">
+        <button v-if="checkoutNeedsRecovery" type="button" class="mt-5 w-full rounded-sm bg-action py-3 text-sm font-bold text-white disabled:opacity-50" :disabled="busy" @click="checkPendingCheckout">
           {{ busy ? 'Checking…' : 'Check order status' }}
         </button>
-        <button v-else-if="checkoutQuoteExpired" type="button" class="mt-5 w-full rounded-xl bg-farm-green py-3 text-sm font-bold text-white disabled:opacity-50" :disabled="busy" @click="requestCheckoutQuote">Quote expired · Check current total</button>
-        <button v-else type="submit" class="mt-5 w-full rounded-xl bg-farm-green py-3 text-sm font-bold text-white disabled:opacity-50" :disabled="busy || loading || refreshingCatalog || (!checkoutQuote && (checkoutWindowMissing || checkoutAreaMissing)) || familyBasketNeedsReview || basketNeedsChoice">
+        <button v-else-if="checkoutQuoteExpired" type="button" class="mt-5 w-full rounded-sm bg-action py-3 text-sm font-bold text-white disabled:opacity-50" :disabled="busy" @click="requestCheckoutQuote">Quote expired · Check current total</button>
+        <button v-else type="submit" class="mt-5 w-full rounded-sm bg-action py-3 text-sm font-bold text-white disabled:opacity-50" :disabled="busy || loading || refreshingCatalog || (!checkoutQuote && (checkoutWindowMissing || checkoutAreaMissing)) || familyBasketNeedsReview || basketNeedsChoice">
           {{ busy ? 'Checking…' : checkoutQuote ? 'Place order and pay' : checkoutPilot?.enabled ? 'Review order total' : 'Review payment & place order' }}
         </button>
       </form>
@@ -2135,5 +2125,46 @@ const tabClass = (on: boolean) =>
 <style scoped>
 :global(html:has(#shop-cart[open])) {
   overflow: hidden;
+}
+
+.shop-intro {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 1fr 1.06fr;
+  gap: 2rem;
+  padding: clamp(3rem, 5vw, 5rem) 0;
+}
+.shop-intro h1 { font-size: clamp(3.75rem, 6.7vw, 6.2rem); letter-spacing: -.055em; }
+.shop-intro-copy { max-width: 27em; font-size: 1.15rem; line-height: 1.6; margin-top: 1.25rem; color: var(--tv-note); }
+.shop-sections {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 clamp(1.25rem, 4vw, 3.25rem);
+  margin-bottom: clamp(2rem, 4vw, 3.5rem);
+  border-block: 1px solid var(--tv-rule);
+}
+.shop-sections button {
+  min-height: 3.75rem;
+  font-size: .95rem;
+  font-weight: 550;
+  color: var(--tv-note);
+}
+.shop-sections button:hover { color: var(--tv-leaf); }
+.shop-sections [aria-pressed="true"] { color: var(--tv-ink); box-shadow: inset 0 -2px var(--tv-leaf); }
+#shop-account { padding-top: 2.5rem; border-top: 1px solid var(--tv-rule); }
+@media (max-width: 820px) {
+  .shop-intro { grid-template-columns: 1fr; padding: 2rem 0; gap: 1.5rem; }
+  .shop-intro h1 { font-size: clamp(2.85rem, 13vw, 4.5rem); }
+  .shop-intro-copy { font-size: 1rem; margin-top: 1rem; }
+  .hero-art { width: min(94%, 24rem); margin: auto; }
+}
+@media (max-width: 540px) {
+  .shop-sections { justify-content: space-between; gap: 0 .45rem; }
+  .shop-sections button { min-height: 3.25rem; font-size: .8rem; }
+  .shop-sections.has-counts { display: grid; grid-template-columns: repeat(2, 1fr); gap: 0 1rem; }
+}
+@media (max-width: 360px) {
+  .shop-sections { display: grid; grid-template-columns: repeat(2, 1fr); gap: 0 1rem; }
+  .shop-intro .primary { padding-inline: .8rem; }
 }
 </style>

@@ -1,34 +1,11 @@
 <script setup lang="ts">
-withDefaults(
-  defineProps<{
-    descriptor?: string
-    compact?: boolean
-  }>(),
-  {
-    descriptor: 'Shop',
-    compact: false,
-  },
-)
+withDefaults(defineProps<{ descriptor?: string }>(), { descriptor: 'Shop' })
 </script>
 
 <template>
-  <span
-    class="inline-flex items-center"
-    :class="compact ? 'gap-0' : 'gap-2.5'"
-    :aria-label="descriptor ? `Trovara ${descriptor}` : 'Trovara'"
-  >
-    <img
-      src="/brand/trovara-monogram-tile-v1.svg"
-      alt=""
-      :class="compact ? 'h-8 w-8' : 'h-11 w-11'"
-      width="44"
-      height="44"
-    />
-    <span v-if="!compact" class="flex flex-col leading-none">
-      <span class="text-base font-black tracking-[0.06em] text-os-fg">TROVARA</span>
-      <span v-if="descriptor" class="mt-1 text-[8px] font-black uppercase tracking-[0.18em] text-farm-gold">{{
-        descriptor
-      }}</span>
-    </span>
+  <span class="inline-flex items-center gap-1.5 whitespace-nowrap sm:gap-2.5">
+    <img src="/brand/trovara-monogram-tile-v1.svg" alt="" class="size-8 sm:size-9" width="36" height="36" />
+    <span class="font-black tracking-[0.035em] sm:text-lg">TROVARA</span>
+    <span v-if="descriptor" class="font-display text-xl italic text-leaf max-[420px]:hidden">{{ descriptor }}</span>
   </span>
 </template>

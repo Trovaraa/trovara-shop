@@ -4,7 +4,7 @@ import HiringBanner from './HiringBanner.vue'
 import ShopFooter from './ShopFooter.vue'
 
 describe('shop public links', () => {
-  it('links the hiring ticker to the public Trovara careers page', () => {
+  it('links the header to the public Trovara careers page', () => {
     const wrapper = mount(HiringBanner)
     const link = wrapper.get('a')
 
@@ -12,7 +12,7 @@ describe('shop public links', () => {
     expect(link.attributes('href')).toBe('https://www.trovara.farm/careers')
   })
 
-  it('shows all official social profiles and a second careers link in the footer', () => {
+  it('shows all official social profiles and a careers link in the footer', () => {
     const wrapper = mount(ShopFooter, {
       global: {
         stubs: { TrovaraLogo: { template: '<span>Trovara Farm</span>' } },
