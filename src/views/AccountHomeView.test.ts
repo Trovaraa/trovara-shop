@@ -959,6 +959,10 @@ describe('delivery windows and Family Basket checkout', () => {
     expect(wrapper.get<HTMLInputElement>('input[type="date"]').element.value).toBe('2099-05-16')
     const window = wrapper.get('select').element
     expect(window.value).toBe('soonest')
+    expect(wrapper.get('.delivery-picker [aria-hidden]').text()).toBe('07:00–08:30 WAT · Saturday early')
+    await wrapper.get('select').setValue('later')
+    expect(wrapper.get('.delivery-picker [aria-hidden]').text()).toBe('09:00–12:00 WAT · Saturday morning')
+    await wrapper.get('select').setValue('soonest')
     expect([...window.options].map((option) => option.value)).not.toContain('closed')
     await submitCheckout(wrapper)
 

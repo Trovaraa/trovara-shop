@@ -429,6 +429,10 @@ function legacyNextDeliveryDate(slot: ShopDeliverySlot) {
   return dateInputValue(candidate)
 }
 
+function deliveryWindowText(slot: ShopDeliverySlot) {
+  return `${formatDeliveryHours(slot)}${deliveryTimeZone.value ? ' WAT' : ''} · ${slot.label}`
+}
+
 function selectDeliverySlot(slotId: string) {
   const slot = checkoutDeliverySlots.value.find((candidate) => candidate.id === slotId)
   checkoutForm.deliverySlotId = slot?.id ?? ''
@@ -2066,17 +2070,23 @@ const cardClass = 'shop-panel'
         <div v-if="checkoutDeliverySlots.length" class="mt-4 grid min-w-0 grid-cols-1 gap-4">
           <label class="block text-sm font-bold text-ink">
             Delivery window
-            <select
-              v-model="checkoutForm.deliverySlotId"
-              required
-              :class="fieldClass"
-              @change="selectDeliverySlot(checkoutForm.deliverySlotId)"
-            >
-              <option value="" disabled>Select a delivery window</option>
-              <option v-for="slot in checkoutDeliverySlots" :key="slot.id" :value="slot.id">
-                {{ formatDeliveryHours(slot) }}<template v-if="deliveryTimeZone"> WAT</template> · {{ slot.label }}
-              </option>
-            </select>
+            <!-- A native picker keeps keyboard and mobile controls. Its visible value can wrap. -->
+            <span class="delivery-picker shop-field">
+              <span aria-hidden="true">
+                <template v-if="checkoutDeliverySlot">{{ deliveryWindowText(checkoutDeliverySlot) }}</template>
+                <template v-else>Select a delivery window</template>
+              </span>
+              <select
+                v-model="checkoutForm.deliverySlotId"
+                required
+                @change="selectDeliverySlot(checkoutForm.deliverySlotId)"
+              >
+                <option value="" disabled>Select a delivery window</option>
+                <option v-for="slot in checkoutDeliverySlots" :key="slot.id" :value="slot.id">
+                  {{ deliveryWindowText(slot) }}
+                </option>
+              </select>
+            </span>
           </label>
           <label class="block text-sm font-bold text-ink">
             Delivery date
@@ -2126,6 +2136,26 @@ const cardClass = 'shop-panel'
 :global(html:has(#shop-cart[open])) {
   overflow: hidden;
 }
+
+.delivery-picker {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+  padding-block: .65rem;
+}
+.delivery-picker::after {
+  content: '';
+  width: .5rem;
+  height: .5rem;
+  flex: none;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-2px) rotate(45deg);
+}
+.delivery-picker select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.delivery-picker:focus-within { outline: 2px solid var(--tv-leaf); outline-offset: 3px; }
 
 .shop-intro {
   display: grid;
