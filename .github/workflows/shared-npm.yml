@@ -6,6 +6,7 @@ on:
     paths:
       - '**/package.json'
       - package-lock.json
+      - .github/shared-npm.sha
       - .github/workflows/shared-npm.yml
 
 permissions:
@@ -13,4 +14,4 @@ permissions:
 
 jobs:
   check:
-    uses: Trovaraa/trovara/.github/workflows/shared-npm.yml@27f5591aef2acb11cfc1eccc3dcad7aae3a0ab6c
+    uses: Trovaraa/trovara/.github/workflows/shared-npm.yml@f7dc1e8846a1b095de5cdba0869c4aa1a32bed41
