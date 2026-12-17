@@ -26,7 +26,9 @@ import { readGuestBasket, removeGuestBasket, sameBasket, saveGuestBasket, type B
 import { SHOP_STAGING } from '@/lib/shop-environment'
 import { buildWhatsAppLink, buildWhatsAppShareLink } from '@/lib/whatsapp'
 import { TELEGRAM_ORDER_URL } from '@/lib/telegram'
+import RecurringBasketCard from '@/components/RecurringBasketCard.vue'
 import CheckoutHarvest from '@/components/CheckoutHarvest.vue'
+import CropSuggestionForm from '@/components/CropSuggestionForm.vue'
 import OrderDeliveryConfirmation from '@/components/OrderDeliveryConfirmation.vue'
 import HarvestWaitlists from '@/components/HarvestWaitlists.vue'
 import ShopHeroArt from '@/components/ShopHeroArt.vue'
@@ -109,6 +111,8 @@ const checkoutForm = reactive({
   deliveryDate: '',
   recurrenceFrequency: '' as '' | 'weekly' | 'fortnightly' | 'monthly',
   recurringOrderId: '',
+  recurringOrderUpdatedAt: '',
+  useCredits: false,
 })
 
 const telegramLinked = computed(() =>
@@ -174,6 +178,13 @@ const checkoutNeedsRecovery = computed(() =>
 )
 const checkoutQuoteExpired = computed(() =>
   Boolean(checkoutQuote.value && Date.parse(checkoutQuote.value.expiresAt) <= deliveryClock.value),
+)
+const checkoutCreditRedemptionEnabled = computed(() => {
+  const rate = credits.value?.redemption?.koboPerCredit
+  return Boolean(checkoutPilot.value?.enabled && typeof rate === 'number' && Number.isSafeInteger(rate) && rate > 0)
+})
+const checkoutCreditsAvailable = computed(() =>
+  checkoutCreditRedemptionEnabled.value && (credits.value?.balance ?? 0) > 0,
 )
 const checkoutMoney = new Intl.NumberFormat('en-NG', { style: 'currency', currency: 'NGN' })
 
@@ -396,6 +407,7 @@ function keepIndividualProducts() {
   familyBasketIncluded.clear()
   familyBasketActive.value = false
   checkoutForm.recurringOrderId = ''
+  checkoutForm.recurringOrderUpdatedAt = ''
   checkoutForm.recurrenceFrequency = ''
   scheduleBasketSync()
 }
@@ -405,6 +417,7 @@ function clearBasket(sync = true) {
   familyBasketIncluded.clear()
   familyBasketActive.value = false
   checkoutForm.recurringOrderId = ''
+  checkoutForm.recurringOrderUpdatedAt = ''
   checkoutForm.recurrenceFrequency = ''
   if (sync) scheduleBasketSync()
 }
@@ -545,15 +558,14 @@ async function loadAccountData() {
     shopApi.orders(),
     shopApi.me(),
     shopApi.credits(),
-    (shopApi.recurringOrders?.() ?? Promise.resolve({ recurringOrders: [] })).catch(() => ({
-      recurringOrders: [],
-    })),
+    shopApi.recurringOrders().catch(() => null),
   ])
   if (account.value !== currentAccount) return
   orders.value = orderData.orders
   channels.value = me.channels
   credits.value = creditData.credits
-  recurringOrders.value = recurringData.recurringOrders
+  recurringOrders.value = recurringData?.recurringOrders ?? []
+  if (!recurringData) sessionWarning.value = 'We could not load your saved baskets. Refresh to try again.'
 }
 
 async function loadSignedInShop() {
@@ -681,6 +693,7 @@ function resetAccountState() {
   checkoutForm.deliveryAreaId = ''
   checkoutForm.deliverySlotId = ''
   checkoutForm.deliveryDate = ''
+  checkoutForm.useCredits = false
   showCheckout.value = false
   closeCart(false)
   editCheckout()
@@ -745,6 +758,21 @@ async function confirmDelivery(id: string) {
   orders.value = orders.value.map((order) => order.id === id ? { ...order, deliveryVerification } : order)
 }
 
+function applyRecurringChange(plan: ShopRecurringOrder) {
+  recurringOrders.value = recurringOrders.value.map((row) => row.id === plan.id ? plan : row)
+    .sort((a, b) => Date.parse(a.nextCheckoutAt) - Date.parse(b.nextCheckoutAt))
+  detachReviewedPlan(plan.id)
+}
+
+function detachReviewedPlan(id: string) {
+  if (!id || checkoutForm.recurringOrderId !== id) return
+  editCheckout()
+  checkoutForm.recurringOrderId = ''
+  checkoutForm.recurringOrderUpdatedAt = ''
+  checkoutForm.recurrenceFrequency = ''
+  notice.value = 'Your open cart is now a one-time basket. Choose Review & checkout to use the updated schedule.'
+}
+
 function reviewRecurring(plan: ShopRecurringOrder) {
   if (basketNeedsChoice.value || checkoutNeedsRecovery.value) return
   clearMessages()
@@ -761,7 +789,13 @@ function reviewRecurring(plan: ShopRecurringOrder) {
   checkoutForm.phone = plan.phone || account.value?.phone || ''
   checkoutForm.recurrenceFrequency = plan.frequency
   checkoutForm.recurringOrderId = plan.id
-  prepareDeliverySelection(plan.deliverySlotId ?? '')
+  checkoutForm.recurringOrderUpdatedAt = plan.updatedAt ?? ''
+  selectDeliverySlot(plan.deliverySlotId ?? '')
+  if (plan.deliveryDate && checkoutForm.deliverySlotId === plan.deliverySlotId) {
+    checkoutForm.deliveryDate = plan.deliveryDate
+  } else if (!plan.deliverySlotId) {
+    prepareDeliverySelection()
+  }
   scheduleBasketSync()
   activeTab.value = 'shop'
   if (familyBasketNeedsReview.value) openCart()
@@ -773,8 +807,9 @@ async function stopRecurring(plan: ShopRecurringOrder) {
   busy.value = true
   try {
     await shopApi.cancelRecurringOrder(plan.id)
-    notice.value = 'Recurring basket stopped. No future checkout reminders will be created.'
-    await loadAccountData()
+    detachReviewedPlan(plan.id)
+    notice.value = 'Recurring basket stopped. Existing orders are unchanged.'
+    recurringOrders.value = recurringOrders.value.filter((row) => row.id !== plan.id)
   } catch (err) {
     error.value = err instanceof Error ? err.message : 'Unable to stop the recurring basket.'
   } finally {
@@ -794,6 +829,7 @@ function backToDeliveryDetails() {
 
 function openCheckout(returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null) {
   checkoutTrigger = returnFocus
+  checkoutForm.useCredits = false
   showCheckout.value = true
   void nextTick(() => document.getElementById('checkout-review-title')?.focus())
 }
@@ -836,6 +872,8 @@ function checkoutDetails(): ShopCheckoutOrderInput {
     deliveryDate: checkoutForm.deliveryDate || undefined,
     recurrenceFrequency: checkoutForm.recurrenceFrequency || undefined,
     recurringOrderId: checkoutForm.recurringOrderId || undefined,
+    recurringOrderUpdatedAt: checkoutForm.recurringOrderUpdatedAt || undefined,
+    ...(checkoutCreditsAvailable.value && checkoutForm.useCredits ? { useCredits: true } : {}),
   }
 }
 
@@ -884,13 +922,21 @@ function isUsableQuote(quote: ShopCheckoutQuote | undefined, details: ShopChecko
     quantities.delete(line.productId)
     subtotal += line.lineTotalKobo
   }
+  const credit = quote.creditApplied
+  if (credit != null && (
+    !details.useCredits || !Number.isSafeInteger(credit.credits) || credit.credits <= 0 ||
+    !Number.isSafeInteger(credit.koboPerCredit) || credit.koboPerCredit <= 0 ||
+    !Number.isSafeInteger(credit.kobo) || credit.kobo > subtotal || credit.kobo !== credit.credits * credit.koboPerCredit
+  )) return false
+  const gross = quote.subtotalKobo + quote.deliveryFeeKobo
   return Boolean(
     typeof quote.version === 'string' && quote.version &&
     Date.parse(quote.expiresAt) > Date.now() &&
     quote.currency === 'NGN' &&
     quantities.size === 0 && Number.isSafeInteger(subtotal) && subtotal > 0 && quote.subtotalKobo === subtotal &&
     Number.isSafeInteger(quote.deliveryFeeKobo) && quote.deliveryFeeKobo >= 0 &&
-    Number.isSafeInteger(quote.totalKobo) && quote.totalKobo === quote.subtotalKobo + quote.deliveryFeeKobo &&
+    Number.isSafeInteger(gross) && Number.isSafeInteger(quote.totalKobo) && quote.totalKobo > 0 &&
+    quote.totalKobo === gross - (credit?.kobo ?? 0) &&
     quote.deliveryAreaId === details.deliveryAreaId &&
     quote.deliverySlotId === details.deliverySlotId &&
     quote.deliveryDate === details.deliveryDate &&
@@ -906,11 +952,12 @@ async function showQuote(quote: ShopCheckoutQuote, details: ShopCheckoutOrderInp
 }
 
 async function requestCheckoutQuote() {
-  if (loading.value || busy.value || checkoutNeedsRecovery.value) return
+  const currentAccount = account.value
+  if (!currentAccount || loading.value || busy.value || checkoutNeedsRecovery.value) return
   clearMessages()
   if (!checkoutDetailsAreAvailable()) return
   const details = checkoutDetails()
-  const { items, familyBasketActive, deliveryAreaId, deliverySlotId, deliveryDate, recurringOrderId } = details
+  const { items, familyBasketActive, deliveryAreaId, deliverySlotId, deliveryDate, recurringOrderId, useCredits } = details
   if (!deliveryAreaId || !deliverySlotId || !deliveryDate) {
     checkoutError.value = 'Choose your delivery area, window and date before requesting a total.'
     return
@@ -920,17 +967,20 @@ async function requestCheckoutQuote() {
   try {
     const { quote } = await shopApi.quoteCheckout({
       items, familyBasketActive, deliveryAreaId, deliverySlotId, deliveryDate, recurringOrderId,
+      ...(useCredits ? { useCredits } : {}),
     })
+    if (account.value !== currentAccount) return
     if (!isUsableQuote(quote, details)) throw new Error('We could not verify the quote. Check the total again.')
     await showQuote(quote, details)
   } catch (err) {
-    showCheckoutProblem(err)
+    if (account.value === currentAccount) showCheckoutProblem(err)
   } finally {
     busy.value = false
   }
 }
 
 function showCheckoutProblem(err: unknown) {
+  if (err instanceof ShopApiError && err.code === 'credits_unavailable') checkoutForm.useCredits = false
   checkoutError.value = err instanceof Error ? err.message : 'Unable to check this order.'
   checkoutNeedsRefresh.value = err instanceof ShopApiError && checkoutAvailabilityCodes.has(err.code ?? '')
 }
@@ -960,7 +1010,8 @@ async function showRecordedOrder(result: ShopCheckoutOrder) {
 }
 
 async function acceptReviewedQuote() {
-  if (loading.value || busy.value || checkoutNeedsRecovery.value) return
+  const currentAccount = account.value
+  if (!currentAccount || loading.value || busy.value || checkoutNeedsRecovery.value) return
   clearMessages()
   checkoutRecoveryMessage.value = ''
   const quote = checkoutQuote.value
@@ -975,6 +1026,7 @@ async function acceptReviewedQuote() {
   try {
     await flushBasketSync()
     await restoreCheckoutAttempt()
+    if (account.value !== currentAccount) return
     const slot = checkoutAttemptStorageSlot.value
     if (!slot) {
       checkoutError.value = 'Your browser could not save this checkout. Keep browser storage available, then try again.'
@@ -988,6 +1040,7 @@ async function acceptReviewedQuote() {
       checkoutError.value = 'Your browser could not save this checkout. Keep browser storage available, then try again.'
       return
     }
+    if (account.value !== currentAccount) return
     const { key, existing, orderId } = claim
     if (orderId) {
       pendingOrderId.value = orderId
@@ -1002,14 +1055,25 @@ async function acceptReviewedQuote() {
       return
     }
     const result = await shopApi.placeOrder({ ...details, quoteVersion: quote.version, idempotencyKey: key })
+    if (account.value !== currentAccount) return
     await handlePilotOrder(result, key, details, result.payment?.amountKobo === quote.totalKobo)
   } catch (err) {
+    if (account.value !== currentAccount) return
     if (err instanceof ShopApiError && err.code === 'checkout_already_pending' && err.orderId) {
       recoverRecordedOrder(err.orderId, err.reference ?? '')
       showCheckout.value = false
       checkoutRecoveryMessage.value = 'An order is already waiting for payment. Check that order to continue.'
+    } else if (err instanceof ShopApiError && (err.code === 'recurring_order_changed' || err.code === 'recurring_order_unavailable')) {
+      checkoutCanRetry.value = true
+      showCheckout.value = false
+      detachReviewedPlan(details.recurringOrderId ?? '')
+      activeTab.value = 'orders'
+      error.value = err.message
+      await loadAccountData().catch(() => {
+        sessionWarning.value = 'Refresh My orders to see the latest saved baskets.'
+      })
     } else if (err instanceof ShopApiError && (
-      checkoutAvailabilityCodes.has(err.code ?? '') || err.code === 'checkout_quote_changed' ||
+      checkoutAvailabilityCodes.has(err.code ?? '') || err.code === 'checkout_quote_changed' || err.code === 'credits_unavailable' ||
       err.status === 400 || err.status === 401 || err.status === 403
     )) {
       // OS rejected the current details. Reuse the key even if an earlier request
@@ -1144,6 +1208,9 @@ async function placeLegacyOrder() {
     const result = await shopApi.placeOrder(details)
     completeBasketAfterOrder(details)
     await showRecordedOrder(result)
+    if (details.recurringOrderId && result.recurrenceSaved === false) {
+      notice.value += ' Your schedule changed elsewhere. Check your saved basket in My orders.'
+    }
     const payment = result.payment
     if (
       result.orderId && result.reference &&
@@ -1530,6 +1597,7 @@ const cardClass = 'shop-panel'
         </div>
         <HarvestWaitlists v-else />
       </section>
+      <CropSuggestionForm :account-email="account?.email" />
     </div>
 
     <section v-else-if="activeTab === 'credits'" class="mx-auto max-w-4xl">
@@ -1669,26 +1737,23 @@ const cardClass = 'shop-panel'
         <article v-if="recurringOrders.length" :class="cardClass" class="mt-6">
           <h3 class="text-xl font-semibold text-ink">Upcoming basket checkouts</h3>
           <p class="mt-2 text-sm leading-6 text-note">
-            We’ll remind you when each basket is due. Review it and approve payment at checkout.
+            Review and pay for each order yourself. Changing a saved basket won’t affect orders already placed.
           </p>
           <div class="mt-4 space-y-3">
-            <div
+            <RecurringBasketCard
               v-for="plan in recurringOrders"
               :key="plan.id"
-              class="flex flex-col gap-4 rounded-sm border border-rule bg-paper p-4 sm:flex-row sm:items-center sm:justify-between"
-            >
-              <div>
-                <p class="font-semibold capitalize text-ink">{{ plan.frequency }} {{ plan.familyBasketActive ? 'Family Basket' : 'basket' }}</p>
-                <p class="mt-1 text-xs leading-5 text-note">
-                  Review due {{ new Date(plan.nextCheckoutAt).toLocaleDateString('en-NG') }}
-                  <template v-if="plan.deliveryLabel"> · {{ plan.deliveryLabel }}</template>
-                </p>
-              </div>
-              <div class="flex flex-wrap gap-2">
-                <button type="button" class="rounded-sm bg-action px-4 py-3 text-sm font-bold text-white disabled:opacity-50" :disabled="basketNeedsChoice || checkoutNeedsRecovery" @click="reviewRecurring(plan)">Review & checkout</button>
-                <button type="button" class="rounded-sm border border-field px-4 py-3 text-sm font-bold text-note" :disabled="busy" @click="stopRecurring(plan)">Stop recurring</button>
-              </div>
-            </div>
+              :plan="plan"
+              :products="products"
+              :slots="scheduledDeliverySlots"
+              :now="deliveryClock"
+              :busy="busy"
+              :review-blocked="basketNeedsChoice || checkoutNeedsRecovery"
+              :family-available="familyBasketAvailable !== false"
+              @review="reviewRecurring(plan)"
+              @stop="stopRecurring(plan)"
+              @saved="applyRecurringChange"
+            />
           </div>
         </article>
       <div v-if="orders.length" class="mt-6 space-y-4">
@@ -1718,6 +1783,10 @@ const cardClass = 'shop-panel'
             <div v-if="order.deliveryFeeKobo != null" class="flex justify-between gap-4">
               <dt>Delivery fee</dt>
               <dd>{{ formatCheckoutMoney(order.deliveryFeeKobo) }}</dd>
+            </div>
+            <div v-if="order.shopCreditDiscountKobo && order.shopCreditDiscountKobo > 0" class="flex justify-between gap-4">
+              <dt>Trovara Credits</dt>
+              <dd>−{{ formatCheckoutMoney(order.shopCreditDiscountKobo) }}</dd>
             </div>
             <div class="flex justify-between gap-4 font-bold">
               <dt>Order total</dt>
@@ -2043,9 +2112,14 @@ const cardClass = 'shop-panel'
           <dl class="mt-4 space-y-2 border-t border-rule pt-4 text-sm">
             <div class="flex justify-between gap-4"><dt>Products</dt><dd>{{ formatCheckoutMoney(checkoutQuote.subtotalKobo) }}</dd></div>
             <div class="flex justify-between gap-4"><dt>Delivery fee</dt><dd>{{ formatCheckoutMoney(checkoutQuote.deliveryFeeKobo) }}</dd></div>
+            <div v-if="checkoutQuote.creditApplied" class="flex justify-between gap-4">
+              <dt>Trovara Credits applied ({{ checkoutQuote.creditApplied.credits.toLocaleString('en-NG') }})</dt>
+              <dd class="shrink-0">−{{ formatCheckoutMoney(checkoutQuote.creditApplied.kobo) }}</dd>
+            </div>
             <div class="flex justify-between gap-4 text-base font-semibold text-leaf"><dt>Total to pay</dt><dd>{{ formatCheckoutMoney(checkoutQuote.totalKobo) }}</dd></div>
           </dl>
-          <p v-if="reviewedOrder.recurrenceFrequency" class="mt-4 text-sm leading-6 text-note">A {{ reviewedOrder.recurrenceFrequency }} checkout reminder will be saved.</p>
+          <p v-if="reviewedOrder.useCredits && !checkoutQuote.creditApplied" class="mt-3 text-sm text-note">No Trovara Credits could be applied to this order.</p>
+          <p v-if="reviewedOrder.recurrenceFrequency" class="mt-4 text-sm leading-6 text-note">Your {{ reviewedOrder.recurrenceFrequency }} basket will use these items and this delivery schedule.</p>
           <button type="button" class="mt-4 min-h-11 font-bold text-leaf underline disabled:opacity-50" :disabled="busy" @click="backToDeliveryDetails">Edit delivery details</button>
         </template>
         <fieldset v-else class="min-w-0" :disabled="busy || loading || refreshingCatalog">
@@ -2099,7 +2173,10 @@ const cardClass = 'shop-panel'
         <p v-else-if="checkoutWindowMissing && !checkoutError" class="mt-4 text-sm leading-6 text-note">
           Check the current delivery windows and choose a date before placing your order.
         </p>
-        <label class="mt-4 block text-sm font-bold text-ink">
+        <p v-if="checkoutForm.recurringOrderId" class="mt-4 font-bold text-ink">
+          Your {{ checkoutForm.recurrenceFrequency }} basket
+        </p>
+        <label v-else class="mt-4 block text-sm font-bold text-ink">
           Repeat this basket <span class="font-normal text-note">(optional)</span>
           <select v-model="checkoutForm.recurrenceFrequency" :class="fieldClass">
             <option value="">One-time order</option>
@@ -2109,8 +2186,18 @@ const cardClass = 'shop-panel'
           </select>
         </label>
         <p v-if="checkoutForm.recurrenceFrequency" class="mt-3 rounded-sm border border-rule bg-muted p-4 text-xs leading-5 text-note">
-          We’ll remind you to review this basket. You approve each repeat order before we place it or charge you.
+          Manage repeats in My orders. You review and pay each time. Stock and delivery availability are checked at checkout.
         </p>
+        <div v-if="checkoutCreditRedemptionEnabled" class="mt-4 rounded-sm border border-rule p-4 text-sm">
+          <label v-if="checkoutCreditsAvailable" class="flex items-start gap-3 font-bold text-ink">
+            <input v-model="checkoutForm.useCredits" type="checkbox" aria-describedby="checkout-credits-help" class="mt-1 accent-action" />
+            Use Trovara Credits for this order
+          </label>
+          <p v-if="checkoutCreditsAvailable" id="checkout-credits-help" class="mt-2 text-note">
+            {{ credits?.balance.toLocaleString('en-NG') }} available. Review the discount and total before you pay.
+          </p>
+          <p v-else class="text-note">You have no Trovara Credits available for this order.</p>
+        </div>
         <div v-if="!checkoutPilot?.enabled" class="mt-6 flex items-center justify-between border-t border-rule pt-5">
           <span class="font-bold">Estimated total</span>
           <strong class="text-xl text-leaf">{{ formatShopPrice(cartTotalKobo) }}</strong>

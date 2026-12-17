@@ -8,16 +8,24 @@ links here and 301s old `/shop` paths.
 
 ## Local
 
-Requires Node 22. The shop API is Trovara OS `trovara-api` on `127.0.0.1:3000`.
+Use the Node 24 version pinned in `.nvmrc`. The shop API is Trovara OS `trovara-api` on `127.0.0.1:3000`.
 
 ```bash
-nvm use 22
+nvm use
 npm ci
 npm run dev          # http://127.0.0.1:5174
 ```
 
 Vite proxies `/shop` JSON to the OS API. GET aliases (`/shop`, `/shop/verify-email`,
 `/shop/reset-password`, and `/shop/credits/claim`) still render this SPA.
+
+## Saved baskets and feedback
+
+Choose **Repeat this basket** at checkout to save a weekly, fortnightly or monthly basket. In **My orders → Upcoming basket checkouts**, customers can edit extras, reschedule, skip one delivery or stop repeating. Each checkout still needs approval and payment. Saving a schedule does not reserve stock or place orders. The date and cutoff use West Africa Time.
+
+Customers can suggest a crop from the Shop page. Guests provide an email and signed-in customers use their account email. Staff can review suggestions in **OS → Customer Insights**.
+
+Deploy the matching OS API and its database migrations before publishing these controls. The API supplies the credit rate when redemption is enabled. Shop displays the discount and remaining total only after the customer opts in for that order.
 
 ## Production
 
