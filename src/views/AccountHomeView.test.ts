@@ -1112,6 +1112,93 @@ describe('delivery windows and Family Basket checkout', () => {
     await flushPromises()
   }
 
+  const areas = [
+    { id: 'ikeja', label: 'Ikeja, Lagos', state: 'Lagos', location: 'Ikeja', estimatedDeliveryFeeKobo: 75025, deliverySlotIds: ['later'] },
+    { id: 'lekki', label: 'Lekki, Lagos', estimatedDeliveryFeeKobo: 0, deliverySlotIds: ['soonest'] },
+    { id: 'paused', label: 'Paused windows', deliverySlotIds: [] },
+  ]
+
+  it('shows guests the published rate, estimated fees, stock and order deadlines in WAT', async () => {
+    localStorage.clear()
+    vi.mocked(shopApi.session).mockResolvedValueOnce({ csrfToken: 'guest-csrf', account: null })
+    const catalog = await scheduledCatalog()
+    vi.mocked(shopApi.catalog).mockResolvedValueOnce({
+      ...catalog, deliveryAreas: areas, creditRate: { koboPerCredit: 10, redeemable: false },
+      familyBasketAvailable: false,
+      products: catalog.products.map((product, index) => ({ ...product, availableQuantity: index })),
+    })
+    const view = await mountShop()
+    try {
+      const intro = view.get('.shop-intro')
+      expect(intro.text()).toContain('1 Trovara Credit = ₦0.10')
+      expect(intro.text()).toContain('Redemption is currently unavailable')
+      expect(intro.text()).toContain('Ikeja, Lagos')
+      await intro.get('select').setValue('ikeja')
+      expect(intro.text()).toContain('Estimated delivery fee ₦750.25')
+      expect(intro.text()).toContain('Order by')
+      expect(intro.text()).toContain('09:00 WAT')
+      expect(intro.text()).not.toContain('07:00–08:30')
+      expect(view.text()).toContain('Out of stock')
+      expect(view.text()).toContain('1 kg available')
+      expect(view.text()).not.toContain('Build my Family Basket')
+      expect(view.get('[aria-label="Add to cart: Plantain"]').attributes('disabled')).toBeDefined()
+      const add = view.get('[aria-label="Add to cart: Tomatoes"]')
+      await add.trigger('click')
+      expect(add.attributes('disabled')).toBeDefined()
+      await intro.get('select').setValue('paused')
+      expect(intro.text()).toContain('No delivery dates')
+    } finally {
+      view.unmount()
+      localStorage.clear()
+    }
+  })
+
+  it('keeps saved quantities visible until the customer corrects a stock shortfall', async () => {
+    const catalog = await scheduledCatalog()
+    vi.mocked(shopApi.catalog).mockResolvedValueOnce({
+      ...catalog, products: catalog.products.map((product) => ({ ...product, availableQuantity: 2 })),
+    })
+    vi.mocked(shopApi.basket).mockResolvedValueOnce({
+      basket: { items: [{ productId: 'plantain-1', quantity: 3 }], familyBasketActive: false, updatedAt: '2026-11-30T12:00:00Z' },
+    })
+    const view = await mountShop(document.body)
+    try {
+      const cart = await openCart(view)
+      expect(cart.text()).toContain('Stock has changed')
+      expect(cart.text()).toContain('3 kg')
+      expect(cart.text()).toContain('2 kg available')
+      const checkout = cart.findAll('button').find((control) => control.text() === 'Continue to checkout')!
+      expect(checkout.attributes('disabled')).toBeDefined()
+      await cart.get('[aria-label="Decrease Plantain quantity"]').trigger('click')
+      expect(checkout.attributes('disabled')).toBeUndefined()
+      expect(cart.text()).not.toContain('Stock has changed')
+    } finally { view.unmount() }
+  })
+
+  it('carries the preview area into checkout and replaces an invalid window after an area change', async () => {
+    vi.mocked(shopApi.catalog).mockResolvedValueOnce({
+      ...await scheduledCatalog(), deliveryAreas: areas, checkoutPilot: { enabled: true, areas },
+    })
+    const view = await mountShop(document.body)
+    try {
+      expect(view.text()).not.toContain('1 Trovara Credit =')
+      await view.get('.shop-intro select').setValue('ikeja')
+      await button(view, 'Build my Family Basket').trigger('click')
+      await startCheckout(view)
+      const dialog = view.get('[role="dialog"]')
+      const area = dialog.get<HTMLSelectElement>('fieldset select')
+      expect(area.element.value).toBe('ikeja')
+      expect(dialog.findAll('.delivery-picker option:not([disabled])').map(option => option.attributes('value'))).toEqual(['later'])
+      expect(dialog.get<HTMLInputElement>('input[type="date"]').element.value).toBe('2099-05-23')
+      await area.setValue('lekki')
+      expect(dialog.text()).toContain('₦0.00')
+      expect(dialog.findAll('.delivery-picker option:not([disabled])').map(option => option.attributes('value'))).toEqual(['soonest'])
+      expect(dialog.get<HTMLInputElement>('input[type="date"]').element.value).toBe('2099-05-16')
+      await area.setValue('paused')
+      expect(dialog.find('.delivery-picker').exists()).toBe(false)
+    } finally { view.unmount() }
+  })
+
   const plan: ShopRecurringOrder = {
     id: 'my-plan', frequency: 'weekly', active: true, familyBasketActive: true,
     items: [{ productId: 'plantain-1', quantity: 2 }, { productId: 'tomato-1', quantity: 1 }],

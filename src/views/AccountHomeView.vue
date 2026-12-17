@@ -14,6 +14,7 @@ import {
   type ShopProduct,
   type ShopCredits,
   type ShopDeliverySlot,
+  type ShopDeliveryArea,
   type ShopDraftBasket,
   type ShopRecurringOrder,
 } from '@/lib/shop'
@@ -21,7 +22,7 @@ import {
   checkoutAttemptSlot, clearCheckoutAttempt, getOrCreateCheckoutAttempt,
   readCheckoutAttempt, readCheckoutOrder, rememberCheckoutOrder,
 } from '@/lib/checkout-attempt'
-import { bookableDeliverySlots, formatDeliveryDate, formatDeliveryHours } from '@/lib/shop-delivery'
+import { bookableDeliverySlots, formatDeliveryDate, formatDeliveryHours, formatOrderCutoff } from '@/lib/shop-delivery'
 import { readGuestBasket, removeGuestBasket, sameBasket, saveGuestBasket, type BasketDraft } from '@/lib/guest-basket'
 import { SHOP_STAGING } from '@/lib/shop-environment'
 import { buildWhatsAppLink, buildWhatsAppShareLink } from '@/lib/whatsapp'
@@ -48,6 +49,9 @@ const catalogWarning = ref('')
 const sessionWarning = ref('')
 const checkoutError = ref('')
 const checkoutNeedsRefresh = ref(false)
+const deliveryAreas = ref<ShopDeliveryArea[]>([])
+const creditRate = ref<ShopCatalog['creditRate']>()
+const previewAreaId = ref('')
 const checkoutPilot = ref<ShopCatalog['checkoutPilot']>()
 const checkoutQuote = ref<ShopCheckoutQuote | null>(null)
 const reviewedOrder = ref<ShopCheckoutOrderInput | null>(null)
@@ -143,8 +147,11 @@ const familyBasketNeedsReview = computed(() =>
     familyBasketProducts.value.some((product) => (cart[product.id] ?? 0) < product.familyBasketQuantity)
   ),
 )
+const cartStockShort = computed(() =>
+  cartLines.value.some(({ product, quantity }) => quantity > quantityLimit(product)),
+)
 const cartNeedsReview = computed(() =>
-  basketNeedsChoice.value || basketSyncError.value || basketAvailabilityNotice.value || familyBasketNeedsReview.value,
+  basketNeedsChoice.value || basketSyncError.value || basketAvailabilityNotice.value || familyBasketNeedsReview.value || cartStockShort.value,
 )
 const familyBasketPriceKobo = computed(() =>
   familyBasketProducts.value.reduce(
@@ -156,9 +163,34 @@ const latestOrder = computed(() => orders.value[0] ?? null)
 const scheduledDeliverySlots = computed(() =>
   deliveryTimeZone.value ? bookableDeliverySlots(deliverySlots.value, deliveryClock.value) : [],
 )
-const checkoutDeliverySlots = computed(() =>
-  deliveryTimeZone.value ? scheduledDeliverySlots.value : deliverySlots.value,
-)
+const previewArea = computed(() => deliveryAreas.value.find((area) => area.id === previewAreaId.value))
+const checkoutArea = computed(() => checkoutPilot.value?.areas.find((area) => area.id === checkoutForm.deliveryAreaId))
+
+function servesArea(slot: ShopDeliverySlot, area?: ShopDeliveryArea) {
+  return !area?.deliverySlotIds || area.deliverySlotIds.includes(slot.id)
+}
+
+const previewSlots = computed(() => scheduledDeliverySlots.value.filter((slot) =>
+  previewArea.value ? servesArea(slot, previewArea.value)
+    : !deliveryAreas.value.length || deliveryAreas.value.some((area) => servesArea(slot, area)),
+))
+const checkoutDeliverySlots = computed(() => {
+  const slots = deliveryTimeZone.value ? scheduledDeliverySlots.value : deliverySlots.value
+  return slots.filter((slot) => servesArea(slot, checkoutPilot.value?.enabled ? checkoutArea.value : previewArea.value))
+})
+
+function choosePreviewArea(id: string) {
+  previewAreaId.value = id
+  if (checkoutPilot.value?.enabled) {
+    checkoutForm.deliveryAreaId = checkoutPilot.value.areas.some((area) => area.id === id) ? id : ''
+  }
+  prepareDeliverySelection()
+}
+
+function changeCheckoutArea() {
+  previewAreaId.value = checkoutForm.deliveryAreaId
+  prepareDeliverySelection()
+}
 const checkoutDeliverySlot = computed(() =>
   checkoutDeliverySlots.value.find((slot) => slot.id === checkoutForm.deliverySlotId),
 )
@@ -167,11 +199,10 @@ const checkoutWindowMissing = computed(() =>
 )
 const checkoutAreaMissing = computed(() => checkoutPilot.value?.enabled && !checkoutPilot.value.areas.length)
 const deliveryFeeEstimateKobo = computed(() => {
-  const area = checkoutPilot.value?.areas.find((candidate) => candidate.id === checkoutForm.deliveryAreaId)
-  const estimate = area?.estimatedDeliveryFeeKobo
+  const estimate = checkoutArea.value?.estimatedDeliveryFeeKobo
   return typeof estimate === 'number' && Number.isSafeInteger(estimate) && estimate >= 0 ? estimate : null
 })
-const nextScheduledDelivery = computed(() => scheduledDeliverySlots.value[0])
+const nextScheduledDelivery = computed(() => previewSlots.value[0])
 const hasPendingCheckout = computed(() => Boolean(pendingCheckoutKey.value || pendingOrderId.value))
 const checkoutNeedsRecovery = computed(() =>
   Boolean(pendingOrderId.value || (pendingCheckoutKey.value && (!checkoutCanRetry.value || !checkoutPilot.value?.enabled))),
@@ -341,8 +372,23 @@ function minimumQuantity(productId: string) {
   return products.value.find((product) => product.id === productId)?.familyBasketQuantity ?? 0
 }
 
+function availabilityLabel(product: ShopProduct) {
+  const count = product.availableQuantity
+  if (count === undefined) return ''
+  if (!count) return 'Out of stock'
+  const unit = count > 1 && /^(bag|crate|litre|liter|piece|unit)$/i.test(product.unit)
+    ? product.unit + 's' : product.unit
+  return `${count.toLocaleString('en-NG')} ${unit} available`
+}
+
+function quantityLimit(product: ShopProduct) {
+  return Math.min(100, product.availableQuantity ?? 100)
+}
+
 function setQuantity(productId: string, quantity: number) {
   if (basketNeedsChoice.value) return
+  const product = products.value.find((candidate) => candidate.id === productId)
+  if (!product || (quantity > (cart[productId] ?? 0) && quantity > quantityLimit(product))) return
   cart[productId] = Math.max(minimumQuantity(productId), Math.min(100, quantity))
   const included = familyBasketIncluded.get(productId)
   if (included !== undefined) familyBasketIncluded.set(productId, Math.min(included, cart[productId]))
@@ -472,6 +518,9 @@ function setCatalog(catalog: ShopCatalog) {
   deliveryTimeZone.value = catalog.deliveryTimeZone === 'Africa/Lagos' ? catalog.deliveryTimeZone : undefined
   familyBasketAvailable.value = catalog.familyBasketAvailable
   checkoutPilot.value = catalog.checkoutPilot
+  deliveryAreas.value = catalog.deliveryAreas ?? []
+  creditRate.value = catalog.creditRate
+  if (!previewArea.value) previewAreaId.value = ''
   if (!checkoutPilot.value?.areas.some((area) => area.id === checkoutForm.deliveryAreaId)) {
     checkoutForm.deliveryAreaId = ''
   }
@@ -491,7 +540,7 @@ async function refreshCatalog() {
     clearMessages()
     editCheckout()
     prepareDeliverySelection()
-    if (familyBasketNeedsReview.value && showCheckout.value) {
+    if ((familyBasketNeedsReview.value || cartStockShort.value) && showCheckout.value) {
       showCheckout.value = false
       activeTab.value = 'shop'
       openCart()
@@ -690,6 +739,7 @@ function resetAccountState() {
   clearBasket(false)
   checkoutForm.address = ''
   checkoutForm.phone = ''
+  previewAreaId.value = ''
   checkoutForm.deliveryAreaId = ''
   checkoutForm.deliverySlotId = ''
   checkoutForm.deliveryDate = ''
@@ -715,7 +765,7 @@ function resetAccountState() {
 
 function beginCheckout(returnFocus?: HTMLElement | null) {
   clearMessages()
-  if (!cartCount.value || familyBasketNeedsReview.value || basketNeedsChoice.value || checkoutNeedsRecovery.value) return
+  if (!cartCount.value || cartStockShort.value || familyBasketNeedsReview.value || basketNeedsChoice.value || checkoutNeedsRecovery.value) return
   if (!account.value) {
     authMode.value = 'login'
     authError.value = 'Sign in or create an account to check out and track your order.'
@@ -747,7 +797,8 @@ function reorder(order: ShopOrder) {
   }
   scheduleBasketSync()
   activeTab.value = 'shop'
-  beginCheckout()
+  if (cartStockShort.value) openCart()
+  else beginCheckout()
 }
 
 async function confirmDelivery(id: string) {
@@ -798,7 +849,7 @@ function reviewRecurring(plan: ShopRecurringOrder) {
   }
   scheduleBasketSync()
   activeTab.value = 'shop'
-  if (familyBasketNeedsReview.value) openCart()
+  if (familyBasketNeedsReview.value || cartStockShort.value) openCart()
   else openCheckout()
 }
 
@@ -878,7 +929,7 @@ function checkoutDetails(): ShopCheckoutOrderInput {
 }
 
 function checkoutDetailsAreAvailable() {
-  if (!cartCount.value || familyBasketNeedsReview.value || basketNeedsChoice.value) {
+  if (!cartCount.value || cartStockShort.value || familyBasketNeedsReview.value || basketNeedsChoice.value) {
     checkoutError.value = 'Review your basket before placing the order.'
     return false
   }
@@ -1358,6 +1409,10 @@ async function loadShop() {
   } else {
     products.value = []
     deliverySlots.value = []
+    deliveryAreas.value = []
+    previewAreaId.value = ''
+    checkoutPilot.value = undefined
+    creditRate.value = undefined
     deliveryTimeZone.value = undefined
     familyBasketAvailable.value = undefined
     catalogWarning.value = 'Live checkout is unavailable right now. Product forecasts and waitlists are still available.'
@@ -1403,31 +1458,52 @@ const cardClass = 'shop-panel'
         <p v-else-if="!loading" class="shop-intro-copy">
           We grow plantain, coconut and oil palm in Ogun State. Join a waitlist and we’ll let you know when you can order.
         </p>
-        <div v-if="!loading && products.length && deliveryTimeZone" class="mt-4 text-sm leading-6 text-note">
-          <template v-if="nextScheduledDelivery">
-            <p>
-              <span class="font-bold text-ink">Next scheduled delivery</span>
-              <span class="block lg:ml-2 lg:inline">
-                {{ formatDeliveryDate(nextScheduledDelivery.nextDeliveryDate) }} · {{ formatDeliveryHours(nextScheduledDelivery) }} WAT
-              </span>
+        <div v-if="!loading && activeTab === 'shop' && (deliveryAreas.length || (products.length && deliveryTimeZone))" class="mt-4 max-w-lg text-sm leading-6 text-note">
+          <label v-if="deliveryAreas.length" class="mb-2 block font-bold text-ink">
+            Check your delivery area
+            <select :value="previewAreaId" :class="fieldClass" @change="choosePreviewArea(($event.target as HTMLSelectElement).value)">
+              <option value="">All delivery areas</option>
+              <option v-for="area in deliveryAreas" :key="area.id" :value="area.id">
+                {{ area.location && area.state ? `${area.location}, ${area.state}` : area.label }}
+                {{ area.estimatedDeliveryFeeKobo != null ? ` · ${formatCheckoutMoney(area.estimatedDeliveryFeeKobo)}` : '' }}
+              </option>
+            </select>
+          </label>
+          <div aria-live="polite">
+            <p v-if="previewArea?.estimatedDeliveryFeeKobo != null" class="mb-1">
+              Estimated delivery fee <strong class="text-ink">{{ formatCheckoutMoney(previewArea.estimatedDeliveryFeeKobo) }}</strong>
             </p>
-            <details v-if="scheduledDeliverySlots.length > 1" class="mt-1">
-              <summary class="cursor-pointer font-semibold text-leaf">More delivery windows</summary>
-              <ul class="mt-2 space-y-1">
-                <li v-for="slot in scheduledDeliverySlots.slice(1)" :key="slot.id">
-                  {{ formatDeliveryDate(slot.nextDeliveryDate) }} · {{ formatDeliveryHours(slot) }} WAT
-                </li>
-              </ul>
-            </details>
-            <p v-if="checkoutPilot?.enabled" class="mt-1">Check availability for your delivery area at checkout.</p>
-          </template>
-          <template v-else>
-            <p>No delivery dates are available right now.</p>
-            <button v-if="deliverySlots.length" type="button" class="min-h-11 font-bold text-leaf underline" :disabled="refreshingCatalog" @click="refreshCatalog">
-              {{ refreshingCatalog ? 'Checking…' : 'Check delivery windows' }}
-            </button>
-          </template>
+            <template v-if="nextScheduledDelivery">
+              <p>
+                <span class="font-bold text-ink">Next scheduled delivery</span>
+                <span class="block lg:ml-2 lg:inline">
+                  {{ formatDeliveryDate(nextScheduledDelivery.nextDeliveryDate) }} · {{ formatDeliveryHours(nextScheduledDelivery) }} WAT
+                </span>
+              </p>
+              <p v-if="deliveryAreas.length" class="text-xs">Order by {{ formatOrderCutoff(nextScheduledDelivery.nextOrderCutoffAt) }} WAT</p>
+              <details v-if="previewSlots.length > 1" class="mt-1">
+                <summary class="cursor-pointer font-semibold text-leaf">More delivery windows</summary>
+                <ul class="mt-2 space-y-1">
+                  <li v-for="slot in previewSlots.slice(1)" :key="slot.id">
+                    {{ formatDeliveryDate(slot.nextDeliveryDate) }} · {{ formatDeliveryHours(slot) }} WAT
+                    <span v-if="deliveryAreas.length" class="block text-xs">Order by {{ formatOrderCutoff(slot.nextOrderCutoffAt) }} WAT</span>
+                  </li>
+                </ul>
+              </details>
+              <p v-if="checkoutPilot?.enabled" class="mt-1">Check availability for your delivery area at checkout.</p>
+            </template>
+            <template v-else>
+              <p>No delivery dates are available right now.</p>
+              <button v-if="deliverySlots.length" type="button" class="min-h-11 font-bold text-leaf underline" :disabled="refreshingCatalog" @click="refreshCatalog">
+                {{ refreshingCatalog ? 'Checking…' : 'Check delivery windows' }}
+              </button>
+            </template>
+          </div>
         </div>
+        <p v-if="creditRate && !loading && activeTab === 'shop'" class="mt-3 text-sm text-note">
+          <strong class="text-leaf">1 Trovara Credit = {{ formatCheckoutMoney(creditRate.koboPerCredit) }}</strong>
+          {{ creditRate.redeemable ? 'on eligible products at checkout.' : '· Redemption is currently unavailable.' }}
+        </p>
         <div class="mt-6 flex min-h-11 flex-wrap gap-3">
           <button
             v-if="!loading && products.length"
@@ -1536,6 +1612,9 @@ const cardClass = 'shop-panel'
             {{ catalogWarning ? 'The live catalogue is temporarily unavailable' : 'No products are on sale right now' }}
           </p>
         </div>
+        <p v-if="familyBasketAvailable === false && products.some((product) => product.familyBasketQuantity > 0)" class="mb-5 text-note">
+          The full Family Basket is unavailable right now. You can still choose individual products in stock.
+        </p>
         <article
           v-if="familyBasketProducts.length"
           class="mb-6 border-y border-rule py-6"
@@ -1576,6 +1655,9 @@ const cardClass = 'shop-panel'
                 {{ formatShopPrice(product.priceKobo, product.currency) }}
                 <span class="text-sm font-normal text-note">per {{ product.unit }}</span>
               </p>
+              <p v-if="product.availableQuantity != null" class="mt-1 text-sm font-medium" :class="product.availableQuantity ? 'text-leaf' : 'text-note'">
+                {{ availabilityLabel(product) }}
+              </p>
               <p v-if="product.description" class="mt-2 text-sm leading-6 text-note">{{ product.description }}</p>
               <p v-if="familyBasketActive && product.familyBasketQuantity > 0" class="mt-3 text-xs font-semibold text-leaf">
                 {{ product.familyBasketQuantity }} {{ product.unit }} included in your Family Basket and cannot be removed.
@@ -1585,7 +1667,7 @@ const cardClass = 'shop-panel'
                   type="button"
                   class="min-h-11 rounded-sm bg-action px-4 py-2 text-sm font-bold text-white hover:bg-action-hover disabled:opacity-50"
                   :aria-label="`Add to cart: ${product.name}`"
-                  :disabled="basketNeedsChoice || (cart[product.id] ?? 0) >= 100"
+                  :disabled="basketNeedsChoice || (cart[product.id] ?? 0) >= quantityLimit(product)"
                   @click="setQuantity(product.id, (cart[product.id] ?? 0) + 1)"
                 >Add to cart</button>
                 <span v-if="cart[product.id]" class="text-sm font-semibold text-leaf">
@@ -1609,6 +1691,10 @@ const cardClass = 'shop-panel'
         <p class="text-xs text-note">For eligible Trovara Farm products only · Promotional credits, not cash</p>
       </div>
 
+      <p v-if="creditRate" class="mt-3 text-sm font-bold text-leaf">
+        1 Trovara Credit = {{ formatCheckoutMoney(creditRate.koboPerCredit) }}
+        <span v-if="!creditRate.redeemable">· Redemption is currently unavailable.</span>
+      </p>
       <div v-if="!account" :class="cardClass" class="mt-6 text-center">
         <p class="text-lg font-semibold text-ink">Sign in to view your Trovara Credits</p>
         <p class="mt-2 text-sm leading-6 text-note">Check your balance or copy your referral link.</p>
@@ -1993,6 +2079,9 @@ const cardClass = 'shop-panel'
                 <div>
                   <h3 class="font-bold">{{ line.product.name }}</h3>
                   <p class="mt-1 text-note">{{ formatShopPrice(line.product.priceKobo, line.product.currency) }} per {{ line.product.unit }}</p>
+                  <p v-if="line.quantity > quantityLimit(line.product)" class="mt-1 text-sm font-bold text-error">
+                    {{ availabilityLabel(line.product) }}
+                  </p>
                 </div>
                 <p class="shrink-0 font-bold">{{ formatShopPrice(line.product.priceKobo * line.quantity, line.product.currency) }}</p>
               </div>
@@ -2010,7 +2099,7 @@ const cardClass = 'shop-panel'
                     type="button"
                     class="size-11 text-xl hover:bg-muted disabled:opacity-40"
                     :aria-label="`Increase ${line.product.name} quantity`"
-                    :disabled="basketNeedsChoice || line.quantity >= 100"
+                    :disabled="basketNeedsChoice || line.quantity >= quantityLimit(line.product)"
                     @click="setCartQuantity(line.product.id, line.quantity + 1)"
                   >+</button>
                 </div>
@@ -2079,8 +2168,9 @@ const cardClass = 'shop-panel'
             <span class="font-bold">Subtotal</span>
             <strong class="text-xl text-leaf">{{ cartTotalKobo > 0 ? formatCheckoutMoney(cartTotalKobo) : formatShopPrice(cartTotalKobo) }}</strong>
           </div>
-          <p v-if="cartCount" class="mt-1 text-xs text-note">Delivery calculated at checkout.</p>
-          <button type="button" class="mt-4 min-h-11 w-full rounded-sm bg-action px-4 text-sm font-bold text-white hover:bg-action-hover disabled:cursor-not-allowed disabled:opacity-50" :disabled="!cartCount || familyBasketNeedsReview || basketNeedsChoice || checkoutNeedsRecovery" @click="checkoutFromCart">Continue to checkout</button>
+          <p v-if="cartStockShort" role="alert" class="mt-2 text-sm text-error">Stock has changed. Reduce or remove items above the available quantity before checkout.</p>
+          <p v-else-if="cartCount" class="mt-1 text-xs text-note">Delivery calculated at checkout.</p>
+          <button type="button" class="mt-4 min-h-11 w-full rounded-sm bg-action px-4 text-sm font-bold text-white hover:bg-action-hover disabled:cursor-not-allowed disabled:opacity-50" :disabled="!cartCount || cartStockShort || familyBasketNeedsReview || basketNeedsChoice || checkoutNeedsRecovery" @click="checkoutFromCart">Continue to checkout</button>
         </footer>
       </div>
     </dialog>
@@ -2128,7 +2218,7 @@ const cardClass = 'shop-panel'
         <div v-if="checkoutPilot?.enabled" class="mt-4">
           <label class="block text-sm font-bold text-ink">
             Delivery area
-            <select v-model="checkoutForm.deliveryAreaId" required :class="fieldClass">
+            <select v-model="checkoutForm.deliveryAreaId" required @change="changeCheckoutArea" :class="fieldClass">
               <option value="" disabled>Choose your delivery area</option>
               <option v-for="area in checkoutPilot.areas" :key="area.id" :value="area.id">
                 {{ area.location && area.state ? `${area.location}, ${area.state}` : area.label }}
@@ -2164,11 +2254,14 @@ const cardClass = 'shop-panel'
           </label>
           <label class="block text-sm font-bold text-ink">
             Delivery date
-            <input v-model="checkoutForm.deliveryDate" required type="date" :min="checkoutDeliverySlot?.nextDeliveryDate ?? undefined" :class="fieldClass" />
+            <input v-model="checkoutForm.deliveryDate" required type="date" :step="checkoutDeliverySlot?.nextDeliveryDate ? 7 : undefined" :min="checkoutDeliverySlot?.nextDeliveryDate ?? undefined" :class="fieldClass" />
           </label>
         </div>
         <p v-if="checkoutAreaMissing && !checkoutError" class="mt-4 text-sm leading-6 text-note">
           Online checkout is temporarily unavailable. Check availability and try again.
+        </p>
+        <p v-else-if="checkoutArea && !checkoutDeliverySlots.length && !checkoutError" class="mt-4 text-sm leading-6 text-note">
+          No delivery windows are open for this area. Choose another area or check again later.
         </p>
         <p v-else-if="checkoutWindowMissing && !checkoutError" class="mt-4 text-sm leading-6 text-note">
           Check the current delivery windows and choose a date before placing your order.
@@ -2194,7 +2287,9 @@ const cardClass = 'shop-panel'
             Use Trovara Credits for this order
           </label>
           <p v-if="checkoutCreditsAvailable" id="checkout-credits-help" class="mt-2 text-note">
-            {{ credits?.balance.toLocaleString('en-NG') }} available. Review the discount and total before you pay.
+            {{ credits?.balance.toLocaleString('en-NG') }} available.
+            <span v-if="credits?.redemption">1 Trovara Credit = {{ formatCheckoutMoney(credits.redemption.koboPerCredit) }}.</span>
+            Review the discount and total before you pay.
           </p>
           <p v-else class="text-note">You have no Trovara Credits available for this order.</p>
         </div>

@@ -12,6 +12,7 @@ export type ShopAccount = {
 }
 
 export type ShopProduct = {
+  availableQuantity?: number
   id: string
   sku: string
   name: string
@@ -38,6 +39,7 @@ export type ShopDeliverySlot = {
 }
 
 export type ShopDeliveryArea = {
+  deliverySlotIds?: string[]
   id: string
   label: string
   state?: string | null
@@ -46,6 +48,8 @@ export type ShopDeliveryArea = {
 }
 
 export type ShopCatalog = {
+  deliveryAreas?: ShopDeliveryArea[]
+  creditRate?: { koboPerCredit: number; redeemable: boolean }
   products: ShopProduct[]
   deliverySlots: ShopDeliverySlot[]
   deliveryTimeZone?: 'Africa/Lagos'
@@ -393,7 +397,7 @@ export function isAllowedPaystackCheckoutUrl(value: string | undefined): boolean
 
 export function formatShopPrice(priceKobo: number, currency = 'NGN'): string {
   if (priceKobo <= 0) return 'Price on request'
-  return new Intl.NumberFormat('en-NG', { style: 'currency', currency, maximumFractionDigits: 0 }).format(
+  return new Intl.NumberFormat('en-NG', { style: 'currency', currency, minimumFractionDigits: 0, maximumFractionDigits: 2 }).format(
     priceKobo / 100,
   )
 }

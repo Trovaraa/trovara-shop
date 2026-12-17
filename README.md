@@ -25,6 +25,8 @@ Choose **Repeat this basket** at checkout to save a weekly, fortnightly or month
 
 Customers can suggest a crop from the Shop page. Guests provide an email and signed-in customers use their account email. Staff can review suggestions in **OS → Customer Insights**.
 
+The public catalogue reads its settings from OS **Products**. Staff manage the Family Basket, product prices, inventory links, delivery windows, area fees and credit value there. The delivery selector previews windows and cutoffs in WAT. The OS API checks the area, window, remaining capacity, available inventory and current discount when quoting. Stock counts on the storefront exclude reservations.
+
 Deploy the matching OS API and its database migrations before publishing these controls. The API supplies the credit rate when redemption is enabled. Shop displays the discount and remaining total only after the customer opts in for that order.
 
 ## Production
