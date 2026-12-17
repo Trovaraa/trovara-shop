@@ -1,6 +1,6 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { shopApi, ShopApiError, isAllowedPaystackCheckoutUrl, type ShopCheckoutQuote, type ShopDeliveryArea, type ShopOrder } from '@/lib/shop'
+import { shopApi, ShopApiError, isAllowedPaystackCheckoutUrl, type ShopCheckoutQuote, type ShopDeliveryArea, type ShopOrder, type ShopRecurringOrder } from '@/lib/shop'
 import { FARM_PRODUCTS_URL } from '@/lib/farm'
 import { readGuestBasket } from '@/lib/guest-basket'
 import { checkoutAttemptSlot, readCheckoutAttempt, readCheckoutOrder } from '@/lib/checkout-attempt'
@@ -76,6 +76,10 @@ vi.mock('@/lib/shop', () => {
         ],
       }),
       orders: vi.fn().mockResolvedValue({ orders: [] }),
+      recurringOrders: vi.fn().mockResolvedValue({ recurringOrders: [] }),
+      updateRecurringOrder: vi.fn(),
+      cancelRecurringOrder: vi.fn(),
+      suggestCrop: vi.fn(),
       confirmDelivery: vi.fn(),
       login: vi.fn(),
       logout: vi.fn().mockResolvedValue({}),
@@ -133,6 +137,48 @@ async function startCheckout(view: ReturnType<typeof mount>) {
   const cart = await openCart(view)
   await cart.findAll('button').find((button) => button.text() === 'Continue to checkout')!.trigger('click')
 }
+
+describe('crop suggestions', () => {
+  it('lets a guest submit a crop from the empty catalogue and shows confirmation', async () => {
+    vi.mocked(shopApi.session).mockResolvedValueOnce({ csrfToken: 'guest-csrf', account: null })
+    vi.mocked(shopApi.catalog).mockResolvedValueOnce({ farm: { name: 'Trovara Farm' }, deliverySlots: [], products: [] })
+    vi.mocked(shopApi.suggestCrop).mockReset().mockResolvedValueOnce({ ok: true })
+    const view = await mountShop()
+    try {
+      const form = view.get('form[aria-labelledby="crop-suggestion-title"]')
+      expect(form.find('input[type="checkbox"]').exists()).toBe(false)
+      await form.get('input:not([type])').setValue('  Green   okra  ')
+      await form.get('input[type="email"]').setValue('guest@example.com')
+      await form.trigger('submit')
+      await flushPromises()
+      expect(shopApi.suggestCrop).toHaveBeenCalledExactlyOnceWith({ crop: 'Green okra', email: 'guest@example.com' })
+      expect(form.get('[role="status"]').text()).toBe('Thanks. Your crop suggestion was received.')
+      expect(form.get<HTMLInputElement>('input[type="email"]').element.value).toBe('')
+    } finally {
+      view.unmount()
+    }
+  })
+
+  it('prefills the signed-in email, sends only the crop, and preserves it when submission fails', async () => {
+    vi.mocked(shopApi.suggestCrop).mockReset().mockRejectedValueOnce(new ShopApiError('Please try again in a minute.', 429))
+    const view = await mountShop()
+    try {
+      const form = view.get('form[aria-labelledby="crop-suggestion-title"]')
+      const email = form.get<HTMLInputElement>('input[type="email"]')
+      expect(email.element.value).toBe('legacy@example.com')
+      expect(email.element.readOnly).toBe(true)
+      const crop = form.get<HTMLInputElement>('input:not([type])')
+      await crop.setValue('Okra')
+      await form.trigger('submit')
+      await flushPromises()
+      expect(shopApi.suggestCrop).toHaveBeenCalledExactlyOnceWith({ crop: 'Okra' })
+      expect(form.get('[role="alert"]').text()).toBe('Please try again in a minute.')
+      expect(crop.element.value).toBe('Okra')
+    } finally {
+      view.unmount()
+    }
+  })
+})
 
 describe('Shop cart', () => {
   it('updates the header cart and restores focus there when the drawer closes', async () => {
@@ -328,11 +374,15 @@ describe('reviewed pilot checkout', () => {
     await flushPromises()
   }
 
-  async function review(view: ReturnType<typeof mount>) {
+  async function enterDeliveryDetails(view: ReturnType<typeof mount>) {
     await button(view, 'Build my Family Basket').trigger('click')
     await startCheckout(view)
     await view.get('textarea').setValue('Synthetic household delivery address')
     await view.get('fieldset select').setValue(quote.deliveryAreaId)
+  }
+
+  async function review(view: ReturnType<typeof mount>) {
+    await enterDeliveryDetails(view)
     await submitDialog(view)
     expect(view.get('#checkout-review-title').text()).toBe('Review your order')
   }
@@ -406,6 +456,129 @@ describe('reviewed pilot checkout', () => {
     expect(second.idempotencyKey).toBe(first.idempotencyKey)
     expect(first.idempotencyKey).toMatch(/^[a-f\d-]{36}$/)
     view.unmount()
+  })
+
+  const creditQuote: ShopCheckoutQuote = {
+    ...quote,
+    version: 'opaque-credit-review',
+    creditApplied: { credits: 1_000, kobo: 101_000, koboPerCredit: 101 },
+    totalKobo: 679_025,
+  }
+
+  async function setCheckoutCreditBalance(balance: number) {
+    const { credits } = await shopApi.credits()
+    vi.mocked(shopApi.credits).mockResolvedValueOnce({ credits: { ...credits, balance, redemption: { koboPerCredit: 101 } } })
+  }
+
+  it('requires opt-in and accepts exactly the reviewed discount and cash total', async () => {
+    await setCheckoutCreditBalance(2_000)
+    vi.mocked(shopApi.quoteCheckout).mockResolvedValueOnce({ quote: creditQuote })
+    vi.mocked(shopApi.placeOrder).mockResolvedValueOnce({ ...result, paymentState: 'paid' })
+    const view = await openPilot()
+    try {
+      await enterDeliveryDetails(view)
+      const optIn = view.get<HTMLInputElement>('input[aria-describedby="checkout-credits-help"]')
+      expect(optIn.element.checked).toBe(false)
+      await optIn.setValue(true)
+      await submitDialog(view)
+      const dialog = view.get('[role="dialog"]')
+      expect(dialog.text()).toContain('Trovara Credits applied (1,000)−₦1,010.00')
+      expect(dialog.text()).toContain('Total to pay₦6,790.25')
+      expect(shopApi.quoteCheckout).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ useCredits: true }))
+      expect(shopApi.placeOrder).not.toHaveBeenCalled()
+      await submitDialog(view)
+      await vi.waitFor(() => expect(shopApi.placeOrder).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        useCredits: true,
+        quoteVersion: creditQuote.version,
+        idempotencyKey: expect.stringMatching(/^[a-f\d-]{36}$/),
+      })))
+      await vi.waitFor(() => expect(view.text()).toContain('Order PILOT-ORDER has been received'))
+    } finally {
+      view.unmount()
+    }
+  })
+
+  it.each([
+    { title: 'an unsolicited discount', optedIn: false, offeredQuote: creditQuote },
+    { title: 'an inconsistent cash total', optedIn: true, offeredQuote: { ...creditQuote, totalKobo: creditQuote.totalKobo - 1 } },
+  ])('refuses to review $title', async ({ optedIn, offeredQuote }) => {
+    await setCheckoutCreditBalance(2_000)
+    vi.mocked(shopApi.quoteCheckout).mockResolvedValueOnce({ quote: offeredQuote })
+    const view = await openPilot()
+    try {
+      await enterDeliveryDetails(view)
+      if (optedIn) await view.get('input[aria-describedby="checkout-credits-help"]').setValue(true)
+      await submitDialog(view)
+      expect(view.get('[role="dialog"] [role="alert"]').text()).toContain('We could not verify the quote.')
+      expect(shopApi.placeOrder).not.toHaveBeenCalled()
+    } finally {
+      view.unmount()
+    }
+  })
+
+  it('requires a new review if the balance disappears after a quote', async () => {
+    await setCheckoutCreditBalance(2_000)
+    vi.mocked(shopApi.quoteCheckout).mockResolvedValueOnce({ quote: creditQuote })
+    vi.mocked(shopApi.placeOrder).mockRejectedValueOnce(new ShopApiError(
+      'Review your order without credits.', 409, false, false, 'credits_unavailable',
+    ))
+    const view = await openPilot()
+    try {
+      await enterDeliveryDetails(view)
+      await view.get('input[aria-describedby="checkout-credits-help"]').setValue(true)
+      await submitDialog(view)
+      await submitDialog(view)
+      await vi.waitFor(() => expect(view.text()).toContain('Review your order without credits.'))
+      expect(view.get<HTMLInputElement>('input[aria-describedby="checkout-credits-help"]').element.checked).toBe(false)
+      await submitDialog(view)
+      expect(view.get('[role="dialog"]').text()).toContain('Total to pay₦7,800.25')
+      expect(shopApi.placeOrder).toHaveBeenCalledTimes(1)
+    } finally { view.unmount() }
+  })
+
+  it('returns to My orders when another tab edits the scheduled basket before payment', async () => {
+    const saved: ShopRecurringOrder = {
+      id: 'my-plan', frequency: 'weekly', active: true, familyBasketActive: true, items,
+      deliverySlotId: quote.deliverySlotId, deliveryLabel: 'Saturday morning', deliverySlotActive: true,
+      deliveryStartTime: '09:00', deliveryEndTime: '12:00', deliveryDayOfWeek: 6,
+      address: 'Synthetic address', phone: null, deliveryDate: quote.deliveryDate,
+      nextCheckoutAt: '2099-05-16T08:00:00Z', orderCutoffAt: quote.expiresAt,
+      updatedAt: '2099-05-10T00:00:00Z', skipTo: '2099-05-23T08:00:00Z',
+    }
+    vi.mocked(shopApi.recurringOrders).mockResolvedValueOnce({ recurringOrders: [saved] })
+      .mockResolvedValueOnce({ recurringOrders: [{ ...saved, nextCheckoutAt: saved.skipTo!, deliveryDate: '2099-05-23' }] })
+    vi.mocked(shopApi.placeOrder).mockRejectedValueOnce(new ShopApiError(
+      'Review the updated basket in My orders.', 409, false, false, 'recurring_order_changed',
+    ))
+    const view = await openPilot()
+    try {
+      await button(view, 'My orders').trigger('click')
+      await button(view, 'Review & checkout').trigger('click')
+      await view.get('fieldset select').setValue(quote.deliveryAreaId)
+      await submitDialog(view)
+      await submitDialog(view)
+      await vi.waitFor(() => expect(view.text()).toContain('Review the updated basket in My orders.'))
+      expect(view.text()).toContain('23 May 2099')
+      expect(view.find('[role="dialog"]').exists()).toBe(false)
+      expect(shopApi.placeOrder).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        recurringOrderId: saved.id, recurringOrderUpdatedAt: saved.updatedAt,
+      }))
+    } finally { view.unmount() }
+  })
+
+  it('shows the no-credit state and leaves the quote request unchanged when the balance is zero', async () => {
+    await setCheckoutCreditBalance(0)
+    const view = await openPilot()
+    try {
+      await enterDeliveryDetails(view)
+      expect(view.find('input[aria-describedby="checkout-credits-help"]').exists()).toBe(false)
+      expect(view.get('[role="dialog"]').text()).toContain('You have no Trovara Credits available for this order.')
+      await submitDialog(view)
+      expect(vi.mocked(shopApi.quoteCheckout).mock.calls[0]?.[0]).not.toHaveProperty('useCredits')
+      expect(view.get('#checkout-review-title').text()).toBe('Review your order')
+    } finally {
+      view.unmount()
+    }
   })
 
   it('recovers the same committed order after a lost response and reload without persisting checkout details', async () => {
@@ -492,7 +665,9 @@ describe('reviewed pilot checkout', () => {
       await review(view)
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
       await submitDialog(view)
-      await vi.advanceTimersByTimeAsync(0)
+      // Web Crypto and the checkout promise can finish after the timer queue.
+      // Start timing only when the handoff is visible.
+      await vi.waitFor(() => expect(document.querySelector('.harvest-backdrop')).not.toBeNull())
       const harvest = document.querySelector('.harvest-backdrop')
       expect(harvest?.textContent).toContain('Opening Paystack for payment…')
       expect(harvest?.querySelectorAll('.plant')).toHaveLength(2)
@@ -936,6 +1111,207 @@ describe('delivery windows and Family Basket checkout', () => {
     wrapper.get('textarea').element.form?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
     await flushPromises()
   }
+
+  const areas = [
+    { id: 'ikeja', label: 'Ikeja, Lagos', state: 'Lagos', location: 'Ikeja', estimatedDeliveryFeeKobo: 75025, deliverySlotIds: ['later'] },
+    { id: 'lekki', label: 'Lekki, Lagos', estimatedDeliveryFeeKobo: 0, deliverySlotIds: ['soonest'] },
+    { id: 'paused', label: 'Paused windows', deliverySlotIds: [] },
+  ]
+
+  it('shows guests the published rate, estimated fees, stock and order deadlines in WAT', async () => {
+    localStorage.clear()
+    vi.mocked(shopApi.session).mockResolvedValueOnce({ csrfToken: 'guest-csrf', account: null })
+    const catalog = await scheduledCatalog()
+    vi.mocked(shopApi.catalog).mockResolvedValueOnce({
+      ...catalog, deliveryAreas: areas, creditRate: { koboPerCredit: 10, redeemable: false },
+      familyBasketAvailable: false,
+      products: catalog.products.map((product, index) => ({ ...product, availableQuantity: index })),
+    })
+    const view = await mountShop()
+    try {
+      const intro = view.get('.shop-intro')
+      expect(intro.text()).toContain('1 Trovara Credit = ₦0.10')
+      expect(intro.text()).toContain('Redemption is currently unavailable')
+      expect(intro.text()).toContain('Ikeja, Lagos')
+      await intro.get('select').setValue('ikeja')
+      expect(intro.text()).toContain('Estimated delivery fee ₦750.25')
+      expect(intro.text()).toContain('Order by')
+      expect(intro.text()).toContain('09:00 WAT')
+      expect(intro.text()).not.toContain('07:00–08:30')
+      expect(view.text()).toContain('Out of stock')
+      expect(view.text()).toContain('1 kg available')
+      expect(view.text()).not.toContain('Build my Family Basket')
+      expect(view.get('[aria-label="Add to cart: Plantain"]').attributes('disabled')).toBeDefined()
+      const add = view.get('[aria-label="Add to cart: Tomatoes"]')
+      await add.trigger('click')
+      expect(add.attributes('disabled')).toBeDefined()
+      await intro.get('select').setValue('paused')
+      expect(intro.text()).toContain('No delivery dates')
+    } finally {
+      view.unmount()
+      localStorage.clear()
+    }
+  })
+
+  it('keeps saved quantities visible until the customer corrects a stock shortfall', async () => {
+    const catalog = await scheduledCatalog()
+    vi.mocked(shopApi.catalog).mockResolvedValueOnce({
+      ...catalog, products: catalog.products.map((product) => ({ ...product, availableQuantity: 2 })),
+    })
+    vi.mocked(shopApi.basket).mockResolvedValueOnce({
+      basket: { items: [{ productId: 'plantain-1', quantity: 3 }], familyBasketActive: false, updatedAt: '2026-11-30T12:00:00Z' },
+    })
+    const view = await mountShop(document.body)
+    try {
+      const cart = await openCart(view)
+      expect(cart.text()).toContain('Stock has changed')
+      expect(cart.text()).toContain('3 kg')
+      expect(cart.text()).toContain('2 kg available')
+      const checkout = cart.findAll('button').find((control) => control.text() === 'Continue to checkout')!
+      expect(checkout.attributes('disabled')).toBeDefined()
+      await cart.get('[aria-label="Decrease Plantain quantity"]').trigger('click')
+      expect(checkout.attributes('disabled')).toBeUndefined()
+      expect(cart.text()).not.toContain('Stock has changed')
+    } finally { view.unmount() }
+  })
+
+  it('carries the preview area into checkout and replaces an invalid window after an area change', async () => {
+    vi.mocked(shopApi.catalog).mockResolvedValueOnce({
+      ...await scheduledCatalog(), deliveryAreas: areas, checkoutPilot: { enabled: true, areas },
+    })
+    const view = await mountShop(document.body)
+    try {
+      expect(view.text()).not.toContain('1 Trovara Credit =')
+      await view.get('.shop-intro select').setValue('ikeja')
+      await button(view, 'Build my Family Basket').trigger('click')
+      await startCheckout(view)
+      const dialog = view.get('[role="dialog"]')
+      const area = dialog.get<HTMLSelectElement>('fieldset select')
+      expect(area.element.value).toBe('ikeja')
+      expect(dialog.findAll('.delivery-picker option:not([disabled])').map(option => option.attributes('value'))).toEqual(['later'])
+      expect(dialog.get<HTMLInputElement>('input[type="date"]').element.value).toBe('2099-05-23')
+      await area.setValue('lekki')
+      expect(dialog.text()).toContain('₦0.00')
+      expect(dialog.findAll('.delivery-picker option:not([disabled])').map(option => option.attributes('value'))).toEqual(['soonest'])
+      expect(dialog.get<HTMLInputElement>('input[type="date"]').element.value).toBe('2099-05-16')
+      await area.setValue('paused')
+      expect(dialog.find('.delivery-picker').exists()).toBe(false)
+    } finally { view.unmount() }
+  })
+
+  const plan: ShopRecurringOrder = {
+    id: 'my-plan', frequency: 'weekly', active: true, familyBasketActive: true,
+    items: [{ productId: 'plantain-1', quantity: 2 }, { productId: 'tomato-1', quantity: 1 }],
+    deliverySlotId: 'soonest', deliveryLabel: 'Saturday early', deliverySlotActive: true,
+    deliveryStartTime: '07:00', deliveryEndTime: '08:30', deliveryDayOfWeek: 6,
+    address: 'Synthetic address', phone: null, deliveryDate: '2099-05-16',
+    nextCheckoutAt: '2099-05-16T06:00:00Z', orderCutoffAt: '2099-05-15T06:00:00Z',
+    updatedAt: '2099-05-10T00:00:00Z', skipTo: '2099-05-23T06:00:00Z',
+  }
+
+  async function openRepeats(saved = plan) {
+    vi.mocked(shopApi.placeOrder).mockClear()
+    vi.mocked(shopApi.updateRecurringOrder).mockReset()
+    vi.mocked(shopApi.cancelRecurringOrder).mockReset()
+    vi.mocked(shopApi.catalog).mockResolvedValueOnce(await scheduledCatalog())
+    vi.mocked(shopApi.recurringOrders).mockResolvedValueOnce({ recurringOrders: [saved] })
+    const view = await mountShop(document.body)
+    await view.findAll('button').find((candidate) => candidate.text().startsWith('My orders'))!.trigger('click')
+    return view
+  }
+
+  it('edits repeat extras without changing the cart, and preserves changes on failure', async () => {
+    const view = await openRepeats()
+    try {
+      expect(view.text()).toContain('Make changes by')
+      expect(view.text()).toContain('07:00 WAT')
+      await button(view, 'Edit basket').trigger('click')
+      const amount = view.get<HTMLInputElement>('[aria-label="Plantain quantity"]')
+      expect(amount.attributes('min')).toBe('2')
+      await amount.setValue('4')
+      const changed = [{ productId: 'plantain-1', quantity: 4 }, plan.items[1]]
+      vi.mocked(shopApi.updateRecurringOrder).mockRejectedValueOnce(new Error('Please retry.'))
+        .mockResolvedValueOnce({ plan: { ...plan, items: changed } })
+      await button(view, 'Save basket').trigger('click')
+      await flushPromises()
+      expect(view.text()).toContain('Please retry.')
+      expect(amount.element.value).toBe('4')
+      await button(view, 'Save basket').trigger('click')
+      await flushPromises()
+      expect(shopApi.updateRecurringOrder).toHaveBeenLastCalledWith(plan, { action: 'edit', items: changed })
+      expect(view.text()).toContain('Basket saved for future checkouts.')
+      expect(view.text()).toContain('4 kg')
+      expect(shopApi.placeOrder).not.toHaveBeenCalled()
+    } finally { view.unmount() }
+  })
+
+  it('confirms a skip and preserves its new date and revision through checkout', async () => {
+    const view = await openRepeats()
+    try {
+      await button(view, 'Skip next delivery').trigger('click')
+      expect(view.text()).toContain('23 May 2099')
+      expect(shopApi.updateRecurringOrder).not.toHaveBeenCalled()
+      const next = {
+        ...plan, nextCheckoutAt: plan.skipTo!, deliveryDate: '2099-05-23',
+        orderCutoffAt: '2099-05-22T06:00:00Z', updatedAt: '2099-05-11T00:00:00Z',
+      }
+      vi.mocked(shopApi.updateRecurringOrder).mockResolvedValueOnce({ plan: next })
+      await button(view, 'Confirm skip').trigger('click')
+      await flushPromises()
+      expect(shopApi.updateRecurringOrder).toHaveBeenCalledExactlyOnceWith(plan, { action: 'skip' })
+      expect(shopApi.placeOrder).not.toHaveBeenCalled()
+      await button(view, 'Review & checkout').trigger('click')
+      expect(view.get<HTMLInputElement>('input[type="date"]').element.value).toBe(next.deliveryDate)
+      await submitCheckout(view)
+      expect(shopApi.placeOrder).toHaveBeenCalledWith(expect.objectContaining({
+        recurringOrderId: plan.id, recurringOrderUpdatedAt: next.updatedAt,
+        deliveryDate: next.deliveryDate, deliverySlotId: plan.deliverySlotId, items: plan.items,
+      }))
+    } finally { view.unmount() }
+  })
+
+  it('uses the selected active slot and the customer’s later date for rescheduling', async () => {
+    const view = await openRepeats()
+    try {
+      await button(view, 'Reschedule').trigger('click')
+      expect(view.find('option[value="closed"]').exists()).toBe(false)
+      await view.get('select').setValue('later')
+      const date = view.get<HTMLInputElement>('input[type="date"]')
+      expect(date.attributes('min')).toBe('2099-05-23')
+      expect(date.attributes('step')).toBe('7')
+      await date.setValue('2099-05-30')
+      vi.mocked(shopApi.updateRecurringOrder).mockResolvedValueOnce({ plan: {
+        ...plan, deliveryDate: '2099-05-30', deliverySlotId: 'later', nextCheckoutAt: '2099-05-30T08:00:00Z',
+      } })
+      await button(view, 'Save schedule').trigger('click')
+      await flushPromises()
+      expect(shopApi.updateRecurringOrder).toHaveBeenCalledExactlyOnceWith(plan,
+        { action: 'reschedule', deliverySlotId: 'later', deliveryDate: '2099-05-30' })
+      expect(view.text()).toContain('30 May 2099')
+      expect(shopApi.placeOrder).not.toHaveBeenCalled()
+    } finally { view.unmount() }
+  })
+
+  it('locks closed dates, allows stopping and never opens a partial basket', async () => {
+    const view = await openRepeats({ ...plan, orderCutoffAt: '2020-05-15T06:00:00Z' })
+    try {
+      expect(view.text()).toContain('The cutoff has passed')
+      expect(button(view, 'Review & checkout').attributes('disabled')).toBeDefined()
+      expect(view.text()).not.toContain('Skip next delivery')
+      expect(view.text()).not.toContain('Reschedule')
+      await button(view, 'Stop recurring').trigger('click')
+      expect(shopApi.cancelRecurringOrder).not.toHaveBeenCalled()
+      vi.mocked(shopApi.cancelRecurringOrder).mockResolvedValueOnce({ ok: true })
+      await button(view, 'Confirm stop').trigger('click')
+      await flushPromises()
+      expect(shopApi.cancelRecurringOrder).toHaveBeenCalledExactlyOnceWith(plan.id)
+    } finally { view.unmount() }
+    const missing = await openRepeats({ ...plan, items: [...plan.items, { productId: 'retired', quantity: 2 }] })
+    try {
+      expect(missing.text()).toContain('Unavailable item')
+      expect(button(missing, 'Review & checkout').attributes('disabled')).toBeDefined()
+    } finally { missing.unmount() }
+  })
 
   it('shows the earliest scheduled window to guests and omits closed dates', async () => {
     vi.mocked(shopApi.catalog).mockResolvedValueOnce(await scheduledCatalog())

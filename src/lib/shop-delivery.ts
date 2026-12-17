@@ -46,3 +46,12 @@ export function formatDeliveryDate(value: string) {
 export function formatDeliveryHours(slot: ShopDeliverySlot) {
   return `${slot.startTime.slice(0, 5)}–${slot.endTime.slice(0, 5)}`
 }
+
+const deliveryCutoffFormat = new Intl.DateTimeFormat('en-NG', {
+  timeZone: 'Africa/Lagos', weekday: 'short', day: 'numeric', month: 'short',
+  hourCycle: 'h23', hour: '2-digit', minute: '2-digit',
+})
+
+export function formatOrderCutoff(value: string) {
+  return deliveryCutoffFormat.format(new Date(value))
+}
