@@ -12,6 +12,7 @@ export type ShopAccount = {
 }
 
 export type ShopProduct = {
+  availableQuantity?: number
   id: string
   sku: string
   name: string
@@ -38,6 +39,7 @@ export type ShopDeliverySlot = {
 }
 
 export type ShopDeliveryArea = {
+  deliverySlotIds?: string[]
   id: string
   label: string
   state?: string | null
@@ -46,6 +48,8 @@ export type ShopDeliveryArea = {
 }
 
 export type ShopCatalog = {
+  deliveryAreas?: ShopDeliveryArea[]
+  creditRate?: { koboPerCredit: number; redeemable: boolean }
   products: ShopProduct[]
   deliverySlots: ShopDeliverySlot[]
   deliveryTimeZone?: 'Africa/Lagos'
@@ -61,6 +65,7 @@ export type CheckoutQuoteInput = {
   deliverySlotId: string
   deliveryDate: string
   recurringOrderId?: string
+  useCredits?: boolean
 }
 
 export type ShopCheckoutQuote = {
@@ -76,6 +81,7 @@ export type ShopCheckoutQuote = {
   }[]
   subtotalKobo: number
   deliveryFeeKobo: number
+  creditApplied?: { credits: number; kobo: number; koboPerCredit: number } | null
   totalKobo: number
   currency: 'NGN'
   deliveryAreaId: string
@@ -93,12 +99,14 @@ export type ShopCheckoutOrderInput = Omit<CheckoutQuoteInput, 'deliveryAreaId' |
   deliveryAreaId?: string
   deliverySlotId?: string
   deliveryDate?: string
+  recurringOrderUpdatedAt?: string
   recurrenceFrequency?: 'weekly' | 'fortnightly' | 'monthly'
   quoteVersion?: string
   idempotencyKey?: string
 }
 
 export type ShopCheckoutOrder = {
+  recurrenceSaved?: boolean
   orderId?: string
   reference: string
   paymentState?: 'ready' | 'pending' | 'paid' | 'not_required' | 'cancelled'
@@ -118,9 +126,19 @@ export type ShopRecurringOrder = {
   address: string
   phone: string | null
   nextCheckoutAt: string
+  updatedAt?: string
+  deliveryDate?: string | null
+  deliverySlotActive?: boolean
+  orderCutoffAt?: string
+  skipTo?: string
   active: boolean
   createdAt?: string
 }
+
+export type RecurringChange =
+  | { action: 'skip' }
+  | { action: 'edit'; items: ShopRecurringOrder['items'] }
+  | { action: 'reschedule'; deliverySlotId: string; deliveryDate: string }
 
 export type ShopDraftBasket = {
   items: { productId: string; quantity: number }[]
@@ -145,6 +163,7 @@ export type ShopOrder = {
   paymentStatus: string
   totalAmount: number
   deliveryFeeKobo?: number | null
+  shopCreditDiscountKobo?: number | null
   checkoutTotalKobo?: number | null
   deliveryAreaLabel?: string | null
   currency: string
@@ -170,6 +189,7 @@ export type ShopOrder = {
 
 export type ShopCredits = {
   balance: number
+  redemption?: { koboPerCredit: number }
   referralCode: string
   referralUrl: string
   referralCount: number
@@ -287,6 +307,8 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 export const shopApi = {
   session: () => request<{ csrfToken: string; account: ShopAccount | null }>('/session'),
   catalog: () => request<ShopCatalog>('/catalog', { cache: 'no-store' }),
+  suggestCrop: (body: { crop: string; email?: string }) =>
+    request<{ ok: boolean }>('/crop-suggestions', { method: 'POST', body: JSON.stringify(body) }),
   register: (body: { name: string; email: string; phone?: string; password: string }) =>
     request<{ message: string }>('/register', {
       method: 'POST',
@@ -305,7 +327,12 @@ export const shopApi = {
       method: 'POST',
       body: JSON.stringify({ confirmed: true }),
     }),
-  recurringOrders: () => request<{ recurringOrders: ShopRecurringOrder[] }>('/recurring-orders'),
+  recurringOrders: () => request<{ recurringOrders: ShopRecurringOrder[] }>('/recurring-orders', { cache: 'no-store' }),
+  updateRecurringOrder: (plan: ShopRecurringOrder, change: RecurringChange) =>
+    request<{ plan: ShopRecurringOrder }>(`/recurring-orders/${encodeURIComponent(plan.id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ ...change, updatedAt: plan.updatedAt, nextCheckoutAt: plan.nextCheckoutAt }),
+    }),
   basket: () => request<{ basket: ShopDraftBasket }>('/basket'),
   saveBasket: (body: Pick<ShopDraftBasket, 'items' | 'familyBasketActive'>) =>
     request<{ basket: ShopDraftBasket }>('/basket', {
@@ -370,7 +397,7 @@ export function isAllowedPaystackCheckoutUrl(value: string | undefined): boolean
 
 export function formatShopPrice(priceKobo: number, currency = 'NGN'): string {
   if (priceKobo <= 0) return 'Price on request'
-  return new Intl.NumberFormat('en-NG', { style: 'currency', currency, maximumFractionDigits: 0 }).format(
+  return new Intl.NumberFormat('en-NG', { style: 'currency', currency, minimumFractionDigits: 0, maximumFractionDigits: 2 }).format(
     priceKobo / 100,
   )
 }
