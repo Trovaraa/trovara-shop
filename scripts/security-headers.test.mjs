@@ -22,8 +22,22 @@ test('rejects policies allowing arbitrary external scripts', () => {
   assert.throws(() => validateSecurityHeaders(headers.replace("script-src 'self'", "script-src *")), /Expected script-src/)
 })
 
+const config = readFileSync(new URL('../docs/nginx-shop.trovara.farm.conf.example', import.meta.url), 'utf8')
+
+test('nginx serves legacy email links on GET and HEAD and forwards submissions to the Shop API', () => {
+  const locations = new Map([...config.matchAll(/location = (\S+) \{([\s\S]*?)\n\s*\}/g)]
+    .map(([, path, body]) => [path, body.trim().replace(/\s+/g, ' ')]))
+  for (const path of ['/shop/verify-email', '/shop/reset-password', '/shop/credits/claim']) {
+    assert.equal(locations.get(path), [
+      'error_page 418 = @shop_api;',
+      'if ($request_method !~ ^(GET|HEAD)$) { return 418; }',
+      'try_files /index.html =404;',
+    ].join(' '), path)
+  }
+  assert.match(config, /location @shop_api \{\s*proxy_pass http:\/\/trovara_shop_api;/)
+})
+
 test('nginx indexes only public landing URLs and preserves noindex before JS', () => {
-  const config = readFileSync(new URL('../docs/nginx-shop.trovara.farm.conf.example', import.meta.url), 'utf8')
   const map = config.match(/map \$request_uri \$trovara_shop_robots \{([\s\S]*?)\}/)?.[1]
   assert.ok(map)
   assert.match(map, /default "noindex, nofollow";/)

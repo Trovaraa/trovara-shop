@@ -32,9 +32,10 @@ describe('Accounts SPA routes', () => {
     expect(reset.currentRoute.value.name).toBe('reset-password')
     expect(reset.currentRoute.value.query.token).toBe('xyz')
 
-    const credits = await routerAt('/shop/credits/claim?token=credit-token')
+    const credits = await routerAt('/shop/credits/claim?token=credit-token#claim')
     expect(credits.currentRoute.value.path).toBe('/credits/claim')
     expect(credits.currentRoute.value.name).toBe('claim-credits')
     expect(credits.currentRoute.value.query.token).toBe('credit-token')
+    expect(credits.currentRoute.value.hash).toBe('#claim')
   })
 })

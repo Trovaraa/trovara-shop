@@ -1,15 +1,15 @@
 # Example nginx for shop.trovara.farm (this repo: trovara-shop)
 #
 # Same VPS and API as os.trovara.farm. CloudPanel site web root:
-#   /home/trovara-os/htdocs/shop.trovara.farm
+#   /home/trovara-shop/htdocs/shop.trovara.farm
 # Deploy the built SPA with ./deploy.sh — not trovara-os/deploy.sh.
 #
 # This host serves the customer Accounts SPA only. Do not proxy /api or /auth
 # here (no staff Trovara OS login). DNS A/AAAA should match os.trovara.farm.
 #
-# GET aliases /shop, /shop/verify-email, and /shop/reset-password render the SPA.
-# Other /shop/* methods and JSON GETs (/shop/session, /shop/catalog, …) proxy to
-# trovara-api on 127.0.0.1:3000.
+# GET and HEAD requests for /shop, /shop/verify-email, /shop/reset-password
+# and /shop/credits/claim load the Shop app. Email form submissions and JSON
+# requests such as /shop/session and /shop/catalog go to the OS API.
 
 map $http_upgrade $connection_upgrade {
   default upgrade;
@@ -98,7 +98,8 @@ server {
     proxy_send_timeout 120s;
   }
 
-  # Email-link aliases: GET/HEAD serve the SPA; POST still hits the API.
+  # The router keeps the email link's query string and fragment.
+  # Send submissions to the named upstream to preserve their method and body.
   location = /shop/verify-email {
     error_page 418 = @shop_api;
     if ($request_method !~ ^(GET|HEAD)$) { return 418; }
@@ -106,6 +107,12 @@ server {
   }
 
   location = /shop/reset-password {
+    error_page 418 = @shop_api;
+    if ($request_method !~ ^(GET|HEAD)$) { return 418; }
+    try_files /index.html =404;
+  }
+
+  location = /shop/credits/claim {
     error_page 418 = @shop_api;
     if ($request_method !~ ^(GET|HEAD)$) { return 418; }
     try_files /index.html =404;
