@@ -17,7 +17,7 @@
     "audit": "npm audit --audit-level=high"
   },
   "dependencies": {
-    "vue": "^3.5.47",
+    "vue": "^3.5.48",
     "vue-router": "^4.6.5"
   },
   "devDependencies": {
@@ -37,7 +37,7 @@
     "vite": "^6.4.6",
     "vitest": "^4.1.12",
     "vue-eslint-parser": "^10.5.1",
-    "vue-tsc": "^3.4.1"
+    "vue-tsc": "^3.4.4"
   },
   "overrides": {
     "glob": "$glob",
