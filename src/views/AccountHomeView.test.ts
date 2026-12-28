@@ -630,6 +630,46 @@ describe('reviewed pilot checkout', () => {
     reloaded.unmount()
   })
 
+  it('uses the full order ID as narration and removes payment details once paid', async () => {
+    const catalog = await shopApi.catalog()
+    vi.mocked(shopApi.catalog).mockResolvedValueOnce({ ...catalog, paymentMethods: { bankTransfer: true, paystack: true } })
+    const transfer = { bank: 'Example Bank', accountName: 'Test Farm', accountNumber: '0000000000',
+      narration: result.orderId.replaceAll('-', ''), amountKobo: quote.totalKobo }
+    vi.mocked(shopApi.placeOrder).mockResolvedValueOnce({ ...result, transfer, paymentState: 'pending' })
+    vi.mocked(shopApi.resumeCheckout).mockResolvedValueOnce({ ...result, paymentState: 'paid' })
+    const view = await openPilot()
+    await enterDeliveryDetails(view)
+    await view.findAll('input[name="payment-method"]')[1].setValue()
+    await submitDialog(view)
+    expect(view.text()).toContain('Place order and see bank details')
+    await submitDialog(view)
+    await vi.waitFor(() => expect(view.text()).toContain(transfer.narration))
+    expect(view.text()).toContain('₦7,800.25')
+    expect(view.text()).not.toContain('Continue to Paystack')
+    expect(shopApi.placeOrder).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ paymentMethod: 'bank_transfer' }))
+    await button(view, 'Check payment status').trigger('click')
+    await vi.waitFor(() => expect(view.text()).not.toContain(transfer.narration))
+    view.unmount()
+  })
+
+  it('withholds transfer instructions that differ from the accepted total', async () => {
+    const catalog = await shopApi.catalog()
+    vi.mocked(shopApi.catalog).mockResolvedValueOnce({ ...catalog, paymentMethods: { bankTransfer: true, paystack: false } })
+    const transfer = { bank: 'Example Bank', accountName: 'Test Farm', accountNumber: '0000000123',
+      narration: result.orderId.replaceAll('-', ''), amountKobo: quote.totalKobo + 1 }
+    vi.mocked(shopApi.placeOrder).mockResolvedValueOnce({ ...result, transfer, paymentState: 'pending' })
+    const view = await openPilot()
+    try {
+      await review(view)
+      await submitDialog(view)
+      await vi.waitFor(() => expect(view.text()).toContain('Do not send money'))
+      expect(view.text()).not.toContain(transfer.accountNumber)
+      expect(shopApi.placeOrder).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ paymentMethod: 'bank_transfer' }))
+    } finally {
+      view.unmount()
+    }
+  })
+
   it('continues payment for the recorded order using the original key', async () => {
     vi.mocked(shopApi.placeOrder).mockResolvedValueOnce({ ...result, paymentState: 'pending' })
     const hosted = 'https://checkout.paystack.com/synthetic-test-checkout'

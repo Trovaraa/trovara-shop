@@ -47,7 +47,16 @@ export type ShopDeliveryArea = {
   estimatedDeliveryFeeKobo?: number
 }
 
+export type ShopTransfer = {
+  bank: string
+  accountName: string
+  accountNumber: string
+  narration: string
+  amountKobo: number
+}
+
 export type ShopCatalog = {
+  paymentMethods?: { bankTransfer: boolean; paystack: boolean }
   deliveryAreas?: ShopDeliveryArea[]
   creditRate?: { koboPerCredit: number; redeemable: boolean }
   products: ShopProduct[]
@@ -101,11 +110,13 @@ export type ShopCheckoutOrderInput = Omit<CheckoutQuoteInput, 'deliveryAreaId' |
   deliveryDate?: string
   recurringOrderUpdatedAt?: string
   recurrenceFrequency?: 'weekly' | 'fortnightly' | 'monthly'
+  paymentMethod?: 'bank_transfer' | 'paystack'
   quoteVersion?: string
   idempotencyKey?: string
 }
 
 export type ShopCheckoutOrder = {
+  transfer?: ShopTransfer
   recurrenceSaved?: boolean
   orderId?: string
   reference: string
@@ -157,6 +168,7 @@ export type ShopDeliveryVerification = {
 }
 
 export type ShopOrder = {
+  transfer?: ShopTransfer
   id: string
   reference: string
   status: string
