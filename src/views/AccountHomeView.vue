@@ -1606,12 +1606,12 @@ const cardClass = 'shop-panel'
 
     <div v-else-if="activeTab === 'shop'">
       <section id="shop-products">
-        <div class="mb-7 flex flex-wrap items-baseline justify-between gap-3">
+        <header class="shop-section-heading mb-7">
           <h2 id="shop-products-heading" class="farm-title text-4xl md:text-5xl" tabindex="-1">{{ products.length ? 'Shop products' : 'Harvest catalogue' }}</h2>
-          <p v-if="!products.length" class="text-sm text-note">
+          <p v-if="!products.length">
             {{ catalogWarning ? 'The live catalogue is temporarily unavailable' : 'No products are on sale right now' }}
           </p>
-        </div>
+        </header>
         <p v-if="familyBasketAvailable === false && products.some((product) => product.familyBasketQuantity > 0)" class="mb-5 text-note">
           The full Family Basket is unavailable right now. You can still choose individual products in stock.
         </p>
@@ -1683,13 +1683,11 @@ const cardClass = 'shop-panel'
     </div>
 
     <section v-else-if="activeTab === 'credits'" class="mx-auto max-w-4xl">
-      <div class="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <p class="text-xs font-semibold uppercase tracking-wider text-leaf">Trovara Credits</p>
-          <h2 class="mt-2 farm-title text-3xl sm:text-4xl text-ink">Your rewards</h2>
-        </div>
-        <p class="text-xs text-note">For eligible Trovara Farm products only · Promotional credits, not cash</p>
-      </div>
+      <header class="shop-section-heading">
+        <p class="text-xs font-semibold uppercase tracking-wider text-leaf">Trovara Credits</p>
+        <h2 class="mt-2 farm-title text-3xl sm:text-4xl text-ink">Your rewards</h2>
+        <p>For eligible Trovara Farm products only · Promotional credits, not cash</p>
+      </header>
 
       <p v-if="creditRate" class="mt-3 text-sm font-bold text-leaf">
         1 Trovara Credit = {{ formatCheckoutMoney(creditRate.koboPerCredit) }}
@@ -1705,9 +1703,9 @@ const cardClass = 'shop-panel'
         <div class="mt-6 grid gap-5 md:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
           <article class="credit-balance-card overflow-hidden rounded-sm border border-[#889058]/40 bg-[#143b29] p-6 shadow-sm sm:p-8">
             <div class="flex items-start justify-between gap-5">
-              <div>
+              <div class="@container min-w-0 flex-1">
                 <p class="text-xs font-semibold uppercase tracking-wider text-[#c3dca8]">Available balance</p>
-                <p class="credit-balance-on-dark mt-4 farm-title text-5xl">{{ credits.balance.toLocaleString('en-NG') }}</p>
+                <p class="credit-balance-on-dark mt-4 farm-title text-[clamp(1.5rem,19cqi,3rem)]">{{ credits.balance.toLocaleString('en-NG') }}</p>
                 <p class="credit-balance-on-dark mt-2 text-sm font-bold">Trovara Credits available now</p>
               </div>
               <img src="/brand/trovara-credits-symbol.svg" alt="" class="size-12 shrink-0 sm:size-16" />
@@ -1982,12 +1980,12 @@ const cardClass = 'shop-panel'
         </div>
       </template>
       <template v-else-if="authMode === 'forgot'">
-        <div class="flex items-start justify-between gap-4">
+        <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
           <div>
             <p class="text-xs font-semibold uppercase tracking-wider text-leaf">Reset password</p>
             <h2 class="mt-1 farm-title text-3xl sm:text-4xl text-ink">Forgot your password?</h2>
           </div>
-          <button type="button" class="text-sm font-bold text-leaf" @click="setAuthMode('login')">Back to sign in</button>
+          <button type="button" class="min-h-11 text-sm font-bold text-leaf" @click="setAuthMode('login')">Back to sign in</button>
         </div>
         <form class="mt-6 grid gap-4" @submit.prevent="submitForgotPassword">
           <label class="text-sm font-bold text-ink">Email<input v-model="authForm.email" required type="email" autocomplete="email" :class="fieldClass" /></label>
@@ -2028,7 +2026,7 @@ const cardClass = 'shop-panel'
         v-if="!loading && (products.length || cartNeedsReview)"
         ref="cartButton"
         type="button"
-        class="inline-flex min-h-11 items-center gap-1.5 rounded-sm bg-action px-2.5 text-sm font-semibold text-white hover:bg-action-hover sm:gap-2 sm:px-4"
+        class="inline-flex min-h-11 items-center gap-1.5 rounded-sm bg-action px-2.5 text-sm font-semibold text-white hover:bg-action-hover max-[360px]:px-1.5 sm:gap-2 sm:px-4"
         aria-controls="shop-cart"
         aria-haspopup="dialog"
         :aria-expanded="cartOpen"
@@ -2040,8 +2038,8 @@ const cardClass = 'shop-panel'
           <circle cx="9" cy="20" r="1" />
           <circle cx="18" cy="20" r="1" />
         </svg>
-        <span class="hidden sm:inline">{{ cartNeedsReview ? 'Review cart' : 'Cart' }}</span>
-        <span v-if="cartNeedsReview" aria-hidden="true" class="sm:hidden">!</span>
+        <span class="hidden md:inline">{{ cartNeedsReview ? 'Review cart' : 'Cart' }}</span>
+        <span v-if="cartNeedsReview" aria-hidden="true" class="md:hidden">!</span>
         <span v-else class="tabular-nums" aria-hidden="true">{{ cartCount }}</span>
       </button>
     </Teleport>
@@ -2342,12 +2340,20 @@ const cardClass = 'shop-panel'
 .shop-intro {
   display: grid;
   align-items: center;
-  grid-template-columns: 1fr 1.06fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.06fr);
   gap: 2rem;
   padding: clamp(3rem, 5vw, 5rem) 0;
 }
 .shop-intro h1 { font-size: clamp(3.75rem, 6.7vw, 6.2rem); letter-spacing: -.055em; }
-.shop-intro-copy { max-width: 27em; font-size: 1.15rem; line-height: 1.6; margin-top: 1.25rem; color: var(--tv-note); }
+.shop-intro-copy { max-width: 27em; font-size: 1.15rem; line-height: 1.6; margin-top: .75rem; color: var(--tv-note); text-wrap: balance; }
+.shop-section-heading h2 + p {
+  margin-top: .75rem;
+  max-width: 42rem;
+  color: var(--tv-note);
+  font-size: .9375rem;
+  line-height: 1.5;
+  text-wrap: balance;
+}
 .shop-sections {
   display: flex;
   flex-wrap: wrap;
@@ -2365,9 +2371,9 @@ const cardClass = 'shop-panel'
 .shop-sections [aria-pressed="true"] { color: var(--tv-ink); box-shadow: inset 0 -2px var(--tv-leaf); }
 #shop-account { padding-top: 2.5rem; border-top: 1px solid var(--tv-rule); }
 @media (max-width: 820px) {
-  .shop-intro { grid-template-columns: 1fr; padding: 2rem 0; gap: 1.5rem; }
+  .shop-intro { grid-template-columns: minmax(0, 1fr); padding: 2rem 0; gap: 1.5rem; }
   .shop-intro h1 { font-size: clamp(2.85rem, 13vw, 4.5rem); }
-  .shop-intro-copy { font-size: 1rem; margin-top: 1rem; }
+  .shop-intro-copy { font-size: 1rem; }
   .hero-art { width: min(94%, 24rem); margin: auto; }
 }
 @media (max-width: 540px) {

@@ -927,7 +927,7 @@ describe('Shop landing', () => {
     vi.mocked(shopApi.catalog).mockResolvedValueOnce({ farm: { name: 'Trovara Farm' }, deliverySlots: [], products: [] })
     const wrapper = await mountShop()
 
-    expect(wrapper.text()).toContain('No products are on sale right now')
+    expect(wrapper.get('#shop-products-heading + p').text()).toBe('No products are on sale right now')
     expect(wrapper.text()).not.toContain('View the Family Basket')
     const browse = wrapper.get('section a')
     expect(browse.text()).toBe('View products & waitlists')
@@ -944,7 +944,7 @@ describe('Shop landing', () => {
     vi.mocked(shopApi.session).mockResolvedValueOnce({ csrfToken: 'test-csrf', account: null })
     vi.mocked(shopApi.catalog).mockRejectedValueOnce(new Error('offline'))
     const wrapper = await mountShop()
-    expect(wrapper.text()).toContain('The live catalogue is temporarily unavailable')
+    expect(wrapper.get('#shop-products-heading + p').text()).toBe('The live catalogue is temporarily unavailable')
     expect(wrapper.text()).not.toContain('No products are on sale')
     expect(wrapper.findAll('[aria-label="Harvest waitlists"] a')).toHaveLength(5)
     expect(wrapper.find('[aria-label^="Add to cart"]').exists()).toBe(false)
@@ -960,6 +960,7 @@ describe('Shop landing', () => {
     expect(creditsTab).toBeDefined()
     await creditsTab!.trigger('click')
 
+    expect(wrapper.get('.shop-section-heading h2 + p').text()).toContain('For eligible Trovara Farm products only')
     expect(wrapper.text()).toContain('Trovara Credits available now')
     expect(wrapper.text()).toContain('Welcome credits not awarded')
     expect(wrapper.text()).toContain(
