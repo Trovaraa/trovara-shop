@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import BankTransfer from '@/components/BankTransfer.vue'
 import { computed, inject, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import {
   shopApi,
@@ -61,6 +62,9 @@ const checkoutAttemptStorageSlot = ref('')
 const checkoutCanRetry = ref(false)
 const checkoutRecoveryMessage = ref('')
 const pendingPaymentLink = ref('')
+const paymentMethods = ref<ShopCatalog['paymentMethods']>()
+const useTransfer = ref(false)
+const pendingTransfer = ref<ShopCheckoutOrder['transfer']>()
 const pendingOrderReference = ref('')
 const checkoutDialog = ref<HTMLFormElement | null>(null)
 const harvestCrops = ref<string[] | null>(null)
@@ -131,6 +135,9 @@ const cartLines = computed(() =>
     .filter((product) => (cart[product.id] ?? 0) > 0)
     .map((product) => ({ product, quantity: cart[product.id] ?? 0 })),
 )
+const canTransfer = computed(() => paymentMethods.value?.bankTransfer && cartLines.value.length > 0 &&
+  cartLines.value.every(({ product }) => product.priceKobo > 0 && product.currency === 'NGN'))
+const bankOnly = computed(() => checkoutPilot.value?.enabled && !paymentMethods.value?.paystack)
 const cartCount = computed(() => cartLines.value.reduce((sum, line) => sum + line.quantity, 0))
 const cartCountLabel = computed(() => `${cartCount.value} ${cartCount.value === 1 ? 'item' : 'items'}`)
 const cartTotalKobo = computed(() =>
@@ -518,6 +525,7 @@ function setCatalog(catalog: ShopCatalog) {
   deliveryTimeZone.value = catalog.deliveryTimeZone === 'Africa/Lagos' ? catalog.deliveryTimeZone : undefined
   familyBasketAvailable.value = catalog.familyBasketAvailable
   checkoutPilot.value = catalog.checkoutPilot
+  paymentMethods.value = catalog.paymentMethods
   deliveryAreas.value = catalog.deliveryAreas ?? []
   creditRate.value = catalog.creditRate
   if (!previewArea.value) previewAreaId.value = ''
@@ -739,6 +747,7 @@ function resetAccountState() {
   clearBasket(false)
   checkoutForm.address = ''
   checkoutForm.phone = ''
+  useTransfer.value = false
   previewAreaId.value = ''
   checkoutForm.deliveryAreaId = ''
   checkoutForm.deliverySlotId = ''
@@ -752,6 +761,7 @@ function resetAccountState() {
   pendingOrderId.value = ''
   checkoutRecoveryMessage.value = ''
   checkoutCanRetry.value = false
+  pendingTransfer.value = undefined
   pendingPaymentLink.value = ''
   pendingOrderReference.value = ''
   savedAccountBasket.value = null
@@ -916,6 +926,7 @@ function checkoutKeydown(event: KeyboardEvent) {
 function checkoutDetails(): ShopCheckoutOrderInput {
   return {
     ...basketPayload(),
+    ...(canTransfer.value && (useTransfer.value || bankOnly.value) ? { paymentMethod: 'bank_transfer' as const } : {}),
     address: checkoutForm.address.trim(),
     phone: checkoutForm.phone.trim() || undefined,
     deliveryAreaId: checkoutForm.deliveryAreaId || undefined,
@@ -1039,7 +1050,7 @@ function showCheckoutProblem(err: unknown) {
 const checkoutAvailabilityCodes = new Set([
   'family_basket_changed', 'family_basket_unavailable', 'delivery_area_unavailable',
   'delivery_window_changed', 'delivery_window_full', 'stock_unavailable', 'checkout_unavailable',
-  'checkout_quote_required',
+  'checkout_quote_required', 'payment_unavailable',
 ])
 
 function completeBasketAfterOrder(details: ShopCheckoutOrderInput) {
@@ -1107,7 +1118,7 @@ async function acceptReviewedQuote() {
     }
     const result = await shopApi.placeOrder({ ...details, quoteVersion: quote.version, idempotencyKey: key })
     if (account.value !== currentAccount) return
-    await handlePilotOrder(result, key, details, result.payment?.amountKobo === quote.totalKobo)
+    await handlePilotOrder(result, key, details, result.payment?.amountKobo === quote.totalKobo, quote.totalKobo)
   } catch (err) {
     if (account.value !== currentAccount) return
     if (err instanceof ShopApiError && err.code === 'checkout_already_pending' && err.orderId) {
@@ -1149,6 +1160,7 @@ function recoverRecordedOrder(orderId: string, reference: string) {
   pendingOrderId.value = orderId
   pendingCheckoutKey.value = ''
   pendingOrderReference.value = reference
+  pendingTransfer.value = undefined
   pendingPaymentLink.value = ''
   checkoutCanRetry.value = false
   editCheckout()
@@ -1162,17 +1174,22 @@ async function checkRecordedOrder(order: ShopOrder) {
 
 async function checkPendingCheckout() {
   if (!hasPendingCheckout.value || busy.value || loading.value) return
+  const currentAccount = account.value
   const key = pendingCheckoutKey.value
   const orderId = pendingOrderId.value
   busy.value = true
   checkoutError.value = ''
   checkoutRecoveryMessage.value = ''
+  pendingTransfer.value = undefined
   pendingPaymentLink.value = ''
   checkoutCanRetry.value = false
   try {
     const attempt = orderId ? { orderId } : { idempotencyKey: key }
-    await handlePilotOrder(await shopApi.resumeCheckout(attempt), key, reviewedOrder.value, false)
+    const result = await shopApi.resumeCheckout(attempt)
+    if (account.value !== currentAccount) return
+    await handlePilotOrder(result, key, reviewedOrder.value, false)
   } catch (err) {
+    if (account.value !== currentAccount) return
     if (!orderId && err instanceof ShopApiError && err.code === 'checkout_not_found') {
       checkoutCanRetry.value = true
       checkoutRecoveryMessage.value = checkoutPilot.value?.enabled
@@ -1219,6 +1236,7 @@ async function handlePilotOrder(
   key: string,
   details: ShopCheckoutOrderInput | null,
   openPayment: boolean,
+  reviewedTotal?: number,
 ) {
   if (!result.orderId || !result.reference || !result.paymentState) {
     throw new Error('Unable to confirm the order result.')
@@ -1233,9 +1251,25 @@ async function handlePilotOrder(
     pendingCheckoutKey.value = ''
     pendingOrderId.value = ''
     pendingOrderReference.value = ''
+    pendingTransfer.value = undefined
     pendingPaymentLink.value = ''
     await showRecordedOrder(result)
     if (result.paymentState === 'cancelled') notice.value = `Order ${result.reference} was cancelled.`
+    return
+  }
+  if (result.transfer && result.paymentState === 'pending') {
+    if (result.transfer.narration !== result.orderId.replaceAll('-', '').toUpperCase() ||
+      (reviewedTotal !== undefined && (details?.paymentMethod !== 'bank_transfer' || reviewedTotal !== result.transfer.amountKobo))) {
+      checkoutRecoveryMessage.value = 'We could not verify the transfer details. Do not send money. Contact the farm with your order reference.'
+      return
+    }
+    pendingTransfer.value = result.transfer
+    pendingPaymentLink.value = ''
+    checkoutRecoveryMessage.value = 'Order ' + result.reference + ' is awaiting bank confirmation.'
+    return
+  }
+  if (details?.paymentMethod === 'bank_transfer') {
+    checkoutRecoveryMessage.value = 'Bank details are unavailable. Check your order before sending money.'
     return
   }
   const url = result.payment?.authorizationUrl
@@ -1264,7 +1298,7 @@ async function placeLegacyOrder() {
     }
     const payment = result.payment
     if (
-      result.orderId && result.reference &&
+      details.paymentMethod !== 'bank_transfer' && result.orderId && result.reference &&
       (result.paymentState === undefined || result.paymentState === 'ready') &&
       payment && Number.isSafeInteger(payment.amountKobo) && payment.amountKobo > 0 &&
       isAllowedPaystackCheckoutUrl(payment.authorizationUrl)
@@ -1538,10 +1572,11 @@ const cardClass = 'shop-panel'
     </section>
 
     <section v-if="hasPendingCheckout && !showCheckout" aria-labelledby="pending-checkout-title" class="mb-6 rounded-sm border border-rule bg-muted px-5 py-4 text-sm text-ink">
-      <h2 id="pending-checkout-title" class="font-semibold">{{ pendingOrderReference ? 'Continue payment' : 'Previous checkout' }}</h2>
+      <h2 id="pending-checkout-title" class="font-semibold">{{ pendingTransfer ? 'Bank transfer' : pendingOrderReference ? 'Continue payment' : 'Previous checkout' }}</h2>
       <p class="mt-1 leading-6 text-note" role="status">
         {{ checkoutRecoveryMessage || 'Check the status of your previous checkout before placing another order.' }}
       </p>
+      <BankTransfer v-if="pendingTransfer" :transfer="pendingTransfer" />
       <div class="mt-3 flex flex-wrap items-center gap-3">
         <a v-if="pendingPaymentLink" :href="pendingPaymentLink" class="inline-flex min-h-11 items-center rounded-sm bg-action px-4 font-bold text-white">Continue to Paystack</a>
         <button type="button" class="min-h-11 rounded-sm border border-field px-4 font-bold" :disabled="busy || loading" @click="checkPendingCheckout">
@@ -1890,6 +1925,7 @@ const cardClass = 'shop-panel'
             This order contains Trovara Sourced products from trusted farmers, so it does not have Trovara farm-lot traceability.
           </p>
           <p v-else class="mt-5 text-xs text-note">Your traceability link will appear here when the Trovara-grown lot is verified.</p>
+          <BankTransfer v-if="order.transfer && order.paymentStatus === 'unpaid' && ['pending', 'confirmed'].includes(order.status) && pendingTransfer?.narration !== order.transfer.narration" :transfer="order.transfer" />
           <div class="mt-4 flex flex-wrap gap-3">
             <button
               v-if="order.checkoutTotalKobo != null && order.paymentStatus === 'unpaid' && ['pending', 'confirmed'].includes(order.status)"
@@ -2204,6 +2240,7 @@ const cardClass = 'shop-panel'
               <dt>Trovara Credits applied ({{ checkoutQuote.creditApplied.credits.toLocaleString('en-NG') }})</dt>
               <dd class="shrink-0">−{{ formatCheckoutMoney(checkoutQuote.creditApplied.kobo) }}</dd>
             </div>
+            <div v-if="reviewedOrder.paymentMethod === 'bank_transfer'" class="flex flex-wrap justify-between gap-2"><dt>Payment</dt><dd>Bank transfer</dd></div>
             <div class="flex justify-between gap-4 text-base font-semibold text-leaf"><dt>Total to pay</dt><dd>{{ formatCheckoutMoney(checkoutQuote.totalKobo) }}</dd></div>
           </dl>
           <p v-if="reviewedOrder.useCredits && !checkoutQuote.creditApplied" class="mt-3 text-sm text-note">No Trovara Credits could be applied to this order.</p>
@@ -2291,6 +2328,18 @@ const cardClass = 'shop-panel'
           </p>
           <p v-else class="text-note">You have no Trovara Credits available for this order.</p>
         </div>
+        <fieldset v-if="canTransfer" class="mt-5 min-w-0 text-sm">
+          <legend class="font-semibold">How would you like to pay?</legend>
+          <label v-if="!bankOnly" class="flex min-h-11 items-center gap-3">
+            <input v-model="useTransfer" type="radio" name="payment-method" :value="false" />
+            {{ paymentMethods?.paystack ? 'Paystack checkout' : 'Pay on delivery' }}
+          </label>
+          <label class="flex min-h-11 items-center gap-3">
+            <input v-if="!bankOnly" v-model="useTransfer" type="radio" name="payment-method" :value="true" />
+            Bank transfer
+          </label>
+          <p v-if="bankOnly || useTransfer" class="text-note">We’ll show the bank details and order ID after you place the order.</p>
+        </fieldset>
         <div v-if="!checkoutPilot?.enabled" class="mt-6 flex items-center justify-between border-t border-rule pt-5">
           <span class="font-bold">Estimated total</span>
           <strong class="text-xl text-leaf">{{ formatShopPrice(cartTotalKobo) }}</strong>
@@ -2305,7 +2354,7 @@ const cardClass = 'shop-panel'
         </button>
         <button v-else-if="checkoutQuoteExpired" type="button" class="mt-5 w-full rounded-sm bg-action py-3 text-sm font-bold text-white disabled:opacity-50" :disabled="busy" @click="requestCheckoutQuote">Quote expired · Check current total</button>
         <button v-else type="submit" class="mt-5 w-full rounded-sm bg-action py-3 text-sm font-bold text-white disabled:opacity-50" :disabled="busy || loading || refreshingCatalog || (!checkoutQuote && (checkoutWindowMissing || checkoutAreaMissing)) || familyBasketNeedsReview || basketNeedsChoice">
-          {{ busy ? 'Checking…' : checkoutQuote ? 'Place order and pay' : checkoutPilot?.enabled ? 'Review order total' : 'Review payment & place order' }}
+          {{ busy ? 'Checking…' : checkoutQuote ? reviewedOrder?.paymentMethod === 'bank_transfer' ? 'Place order and see bank details' : 'Place order and pay' : checkoutPilot?.enabled ? 'Review order total' : 'Review payment & place order' }}
         </button>
       </form>
     </div>
