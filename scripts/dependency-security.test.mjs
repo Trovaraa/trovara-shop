@@ -54,8 +54,8 @@ test('Happy DOM includes the complete ESM alias injection fix', () => {
   for (const version of versions('happy-dom')) assert.ok(atLeast(version, '21.0.4'), version)
 })
 
-test('December command spawning and WebSocket patches are retained', () => {
-  for (const [name, minimum] of [['cross-spawn', '7.1.1'], ['ws', '8.23.0']]) {
+test('December command spawning, WebSocket and selector parser patches are retained', () => {
+  for (const [name, minimum] of [['cross-spawn', '7.1.1'], ['ws', '8.23.0'], ['postcss-selector-parser', '7.1.8']]) {
     assert.ok(versions(name).length > 0)
     for (const version of versions(name)) assert.ok(atLeast(version, minimum), `${name}@${version}`)
   }
