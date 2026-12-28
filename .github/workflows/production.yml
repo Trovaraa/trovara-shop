@@ -1,0 +1,53 @@
+name: Production
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: production
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'Trovaraa/trovara-shop' && github.ref == 'refs/heads/main'
+    name: Publish production
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment:
+      name: production
+      url: https://shop.trovara.farm/
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+      pull-requests: read
+      statuses: read
+    steps:
+      # No checkout or third-party actions in this job. The fixed receiver verifies
+      # the merged PR, both sets of checks and main before fetching from GitHub.
+      - name: Wait for green checks, publish and smoke test
+        env:
+          READ_TOKEN: ${{ github.token }}
+          DEPLOY_KEY: ${{ secrets.PRODUCTION_SSH_KEY }}
+          HOST_KEY: ${{ secrets.PRODUCTION_SSH_KNOWN_HOSTS }}
+          ENDPOINT: ${{ secrets.PRODUCTION_SSH_TARGET }}
+          PORT: ${{ secrets.PRODUCTION_SSH_PORT }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          dir="$(mktemp -d)"
+          trap 'rm -rf -- "$dir"' EXIT
+          printf '%s\n' "$DEPLOY_KEY" > "$dir/key"
+          printf '%s\n' "$HOST_KEY" > "$dir/known_hosts"
+          unset DEPLOY_KEY HOST_KEY
+          [[ "$PORT" =~ ^[0-9]+$ && "$ENDPOINT" =~ ^[a-z][a-z0-9_-]*@[a-zA-Z0-9.-]+$ ]]
+          printf '%s\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" "$READ_TOKEN" |
+            ssh -T -F /dev/null -p "$PORT" -i "$dir/key" -o BatchMode=yes \
+              -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+              -o "UserKnownHostsFile=$dir/known_hosts" -o ConnectTimeout=20 \
+              -o ServerAliveInterval=20 -o ServerAliveCountMax=6 "$ENDPOINT"
