@@ -40,12 +40,12 @@ onMounted(() => {
 <template>
   <div class="account-page shop-panel">
     <p class="text-xs font-semibold uppercase tracking-wider text-leaf">Password reset</p>
-    <div v-if="success" class="mt-6 text-center">
+    <div v-if="success" class="mt-2">
       <h1 class="farm-title text-3xl sm:text-4xl text-ink">Password changed</h1>
       <p class="mt-3 leading-7 text-note">You can now sign in to your Trovara account with your new password.</p>
       <RouterLink to="/" class="mt-6 inline-flex rounded-sm bg-action px-6 py-3 text-sm font-bold text-white">Go to account</RouterLink>
     </div>
-    <div v-else class="mt-6">
+    <div v-else class="mt-2">
       <h1 class="farm-title text-3xl sm:text-4xl text-ink">Set your new password</h1>
       <div v-if="error" class="mt-4 rounded-sm border border-error/35 bg-error/10 px-5 py-4 text-sm font-semibold text-error">
         {{ error }}

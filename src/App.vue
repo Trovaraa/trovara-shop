@@ -11,11 +11,11 @@ provide('shopCartTarget', '#header-cart')
 </script>
 
 <template>
-  <div class="flex min-h-screen flex-col">
+  <div class="flex min-h-screen flex-col text-ink">
     <a class="skip-link" href="#main">Skip to content</a>
     <header class="sticky top-0 z-40 border-b border-rule bg-paper">
-      <nav class="wrap flex h-16 items-center gap-3 max-[360px]:gap-1 sm:gap-7 md:h-18" aria-label="Main navigation">
-        <RouterLink to="/" class="mr-auto flex min-h-11 items-center" aria-label="Trovara Shop">
+      <nav class="wrap flex min-h-16 flex-wrap items-center gap-x-3 whitespace-nowrap max-[360px]:gap-x-1 md:min-h-18 lg:gap-x-7" aria-label="Main navigation">
+        <RouterLink to="/" class="mr-auto flex min-h-11 items-center max-[360px]:text-sm" aria-label="Trovara Shop">
           <TrovaraLogo />
         </RouterLink>
         <a class="nav-link farm-link max-[370px]:hidden" :href="TROVARA_WEBSITE_URL">The farm</a>
