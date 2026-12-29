@@ -26,7 +26,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: Trovaraa/trovara
-          ref: 4d488b4ed57a7a1ed070fbf83da9c4d00851c41b
+          ref: 042d2ea1e901bf0df348f4c5e638579b1d15d8f9
           persist-credentials: false
           sparse-checkout-cone-mode: false
           sparse-checkout: /scripts/dependency-guard.mjs
