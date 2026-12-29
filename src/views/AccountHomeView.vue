@@ -78,6 +78,7 @@ watch(account, (value) => {
   applyShopIndexing(window.location.pathname, Boolean(window.location.search), Boolean(value))
 }, { immediate: true, flush: 'post' })
 const products = ref<ShopProduct[]>([])
+const availabilityMonths = ref<ShopCatalog['availabilityMonths']>()
 const deliverySlots = ref<ShopDeliverySlot[]>([])
 const deliveryTimeZone = ref<ShopCatalog['deliveryTimeZone']>()
 const deliveryClock = ref(Date.now())
@@ -520,6 +521,7 @@ function prepareDeliverySelection(preferredId = checkoutForm.deliverySlotId) {
 }
 
 function setCatalog(catalog: ShopCatalog) {
+  availabilityMonths.value = catalog.availabilityMonths
   products.value = catalog.products ?? []
   deliverySlots.value = catalog.deliverySlots ?? []
   deliveryTimeZone.value = catalog.deliveryTimeZone === 'Africa/Lagos' ? catalog.deliveryTimeZone : undefined
@@ -1449,7 +1451,8 @@ async function loadShop() {
     creditRate.value = undefined
     deliveryTimeZone.value = undefined
     familyBasketAvailable.value = undefined
-    catalogWarning.value = 'Live checkout is unavailable right now. Product forecasts and waitlists are still available.'
+    availabilityMonths.value = undefined
+    catalogWarning.value = 'Live checkout is unavailable right now. You can still join a product waitlist.'
   }
   if (sessionResult.status === 'fulfilled') {
     const nextAccount = sessionResult.value.account
@@ -1712,7 +1715,7 @@ const cardClass = 'shop-panel'
             </div>
           </article>
         </div>
-        <HarvestWaitlists v-else />
+        <HarvestWaitlists :months="availabilityMonths" :upcoming-only="products.length > 0" />
       </section>
       <CropSuggestionForm :account-email="account?.email" />
     </div>

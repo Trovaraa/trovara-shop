@@ -56,6 +56,7 @@ export type ShopTransfer = {
 }
 
 export type ShopCatalog = {
+  availabilityMonths?: Record<string, string>
   paymentMethods?: { bankTransfer: boolean; paystack: boolean }
   deliveryAreas?: ShopDeliveryArea[]
   creditRate?: { koboPerCredit: number; redeemable: boolean }
