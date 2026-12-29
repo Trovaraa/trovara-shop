@@ -1,0 +1,42 @@
+name: Dependency checks and alerts
+
+on:
+  repository_dispatch:
+    types: [trovara-dependency-check]
+  workflow_dispatch:
+  workflow_run:
+    workflows: [CI, Production, Security, Shared npm versions]
+    types: [completed]
+    branches: [main, 'dependabot/**', 'automation/shared-npm-*']
+
+permissions:
+  actions: read
+  checks: read
+  contents: read
+  issues: write
+  pull-requests: read
+  statuses: read
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # Keep the job successful on unrelated events. The production gate
+      # rejects even a skipped check on main.
+      - name: Fetch only the reviewed verifier
+        if: &needed >-
+          github.ref == 'refs/heads/main' &&
+          (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion != 'success')
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Trovaraa/trovara
+          ref: 4d488b4ed57a7a1ed070fbf83da9c4d00851c41b
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /scripts/dependency-guard.mjs
+      - name: Verify the exact revision or report the failure
+        if: *needed
+        run: node scripts/dependency-guard.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
