@@ -1,0 +1,37 @@
+name: Dependency PR verification
+
+on:
+  repository_dispatch:
+    types: [trovara-dependency-check]
+
+# Only the App request handler posts receipts on PRs. Alert runs keep
+# pull-requests read-only and use their separate issues permission.
+permissions:
+  actions: read
+  checks: read
+  contents: read
+  pull-requests: write
+  statuses: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fetch only the trusted verifier
+        if: &trusted >-
+          github.ref == 'refs/heads/main' &&
+          github.event.sender.login == 'trovaraa-shared-npm[bot]' &&
+          github.event.sender.id == 369691740
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Trovaraa/trovara
+          ref: 4d488b4ed57a7a1ed070fbf83da9c4d00851c41b
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /scripts/dependency-guard.mjs
+      - name: Verify the exact revision and post the result on its PR
+        if: *trusted
+        run: node scripts/dependency-guard.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
