@@ -5,6 +5,10 @@ updates:
     schedule:
       interval: weekly
     groups:
+      # Vue language tooling can pull prereleases that require manual review.
+      npm-vue-language-tools:
+        patterns: ["vue-tsc"]
+        update-types: [minor, patch]
       npm-compatible-updates:
         update-types:
           - minor
