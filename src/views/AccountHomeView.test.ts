@@ -964,9 +964,16 @@ describe('Shop landing', () => {
 
   it('offers product forecasts and waitlists when the public shop has no saleable products', async () => {
     vi.mocked(shopApi.session).mockResolvedValueOnce({ csrfToken: 'test-csrf', account: null })
-    vi.mocked(shopApi.catalog).mockResolvedValueOnce({ farm: { name: 'Trovara Farm' }, deliverySlots: [], products: [] })
+    vi.mocked(shopApi.catalog).mockResolvedValueOnce({
+      farm: { name: 'Trovara Farm' }, deliverySlots: [], products: [],
+      availabilityMonths: { plantain: '2098-06', 'palm-oil': '2099-01', coconut: 'bad-date' },
+    })
     const wrapper = await mountShop()
 
+    expect(wrapper.get('#month-plantain').text()).toBe('Expected June 2098')
+    expect(wrapper.get('#month-palm-oil').text()).toBe('Expected January 2099')
+    expect(wrapper.get('#month-coconut').text()).toBe('Date to be confirmed')
+    expect(wrapper.get('#month-eggs').text()).toBe('Date to be confirmed')
     expect(wrapper.get('#shop-products-heading + p').text()).toBe('No products are on sale right now')
     expect(wrapper.text()).not.toContain('View the Family Basket')
     const browse = wrapper.get('section a')
@@ -987,6 +994,7 @@ describe('Shop landing', () => {
     expect(wrapper.get('#shop-products-heading + p').text()).toBe('The live catalogue is temporarily unavailable')
     expect(wrapper.text()).not.toContain('No products are on sale')
     expect(wrapper.findAll('[aria-label="Harvest waitlists"] a')).toHaveLength(5)
+    expect(wrapper.get('#month-plantain').text()).toBe('Date to be confirmed')
     expect(wrapper.find('[aria-label^="Add to cart"]').exists()).toBe(false)
     wrapper.unmount()
   })
