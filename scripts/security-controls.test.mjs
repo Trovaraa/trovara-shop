@@ -17,7 +17,7 @@ test('scanner download is SHA-256 verified before extraction/execution', () => {
   assert.match(workflow, /SHA256=[a-f0-9]{64}/)
   assert.ok(workflow.indexOf('sha256sum --check --strict') < workflow.indexOf('tar -xzf gitleaks.tar.gz'))
   assert.doesNotMatch(workflow, /\|\s*tar\s/)
-  assert.match(workflow, /osv-scanner-action@a2b667c3c1f146327c5e3ec33cc24173895ae77e # v2\.8\.0/)
+  assert.match(workflow, /osv-scanner-action@b063649de1d90608953d3544d68935524358a428 # v2\.8\.1/)
 })
 
 test('secret scanning detects newly introduced secrets in docs and tests', () => {

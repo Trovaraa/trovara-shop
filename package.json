@@ -27,7 +27,6 @@
     "@vue/test-utils": "^2.6.0",
     "eslint": "^9.39.5",
     "eslint-plugin-vue": "^10.14.0",
-    "glob": "14.0.9",
     "globals": "^16.5.0",
     "happy-dom": "^21.0.4",
     "postcss": "^8.5.35",
@@ -40,8 +39,12 @@
     "vue-tsc": "^3.4.4"
   },
   "overrides": {
-    "glob": "$glob",
+    "js-beautify": {
+      "glob": "15.0.20"
+    },
     "happy-dom": "$happy-dom",
-    "minimatch@>=7 <11": "11.0.10"
+    "editorconfig": {
+      "minimatch": "11.0.31"
+    }
   }
 }
