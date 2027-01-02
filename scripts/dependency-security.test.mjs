@@ -55,19 +55,47 @@ test('Happy DOM includes the complete ESM alias injection fix', () => {
 })
 
 test('December command spawning, WebSocket and selector parser patches are retained', () => {
-  for (const [name, minimum] of [['cross-spawn', '7.1.1'], ['ws', '8.23.0'], ['postcss-selector-parser', '7.1.8']]) {
+  for (const [name, minimum] of [['cross-spawn', '7.1.1'], ['ws', '8.23.4'], ['postcss-selector-parser', '7.1.8']]) {
     assert.ok(versions(name).length > 0)
     for (const version of versions(name)) assert.ok(atLeast(version, minimum), `${name}@${version}`)
   }
 })
 
-test('glob cancellation and minimatch preprocessing include November DoS fixes', () => {
+test('glob cancellation and minimatch preprocessing retain patched dependencies', () => {
   assert.ok(versions('glob').length > 0)
-  for (const version of versions('glob')) assert.ok(atLeast(version, '14.0.2'), version)
+  for (const version of versions('glob')) assert.ok(atLeast(version, '15.0.14'), version)
   assert.ok(versions('minimatch').length > 0)
   for (const version of versions('minimatch')) {
     // ESLint's separate major 3 API is unaffected by these advisories.
-    if (Number(version.split('.')[0]) >= 7) assert.ok(atLeast(version, '11.0.10'), version)
+    if (Number(version.split('.')[0]) >= 7) assert.ok(atLeast(version, '11.0.31'), version)
   }
 })
 
+test('the scoped minimatch upgrade preserves EditorConfig matching', async () => {
+  const { createRequire } = await import('node:module')
+  const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const require = createRequire(new URL('package.json', root))
+  const scoped = createRequire(require.resolve('editorconfig'))
+  assert.equal(scoped('minimatch/package.json').version, '11.0.31')
+  const { minimatch } = scoped('minimatch')
+  assert.equal(minimatch('Farm.vue', '*.{vue,ts}'), true)
+  // Untrusted prototype options must not change later callers' defaults.
+  const pattern = 'farm-editorconfig.txt'
+  const filename = pattern.toUpperCase()
+  minimatch(filename, pattern, JSON.parse('{"__proto__":{"nocase":true}}'))
+  assert.equal(minimatch(filename, pattern), false, 'editorconfig: poisoned matcher cache')
+  const fixture = mkdtempSync(join(tmpdir(), 'trovara-editorconfig-'))
+  try {
+    mkdirSync(join(fixture, 'components'))
+    writeFileSync(join(fixture, '.editorconfig'), 'root = true\n\n[*.{vue,ts}]\nindent_style = space\nindent_size = 2\n')
+    const result = require('editorconfig').parseSync(join(fixture, 'components/Farm.vue'))
+    assert.equal(result.indent_style, 'space')
+    assert.equal(result.indent_size, 2)
+  } finally { rmSync(fixture, { recursive: true, force: true }) }
+})
+
+test('YAML parsing includes resource limits', () => {
+  for (const v of versions('js-yaml')) assert.ok(atLeast(v, '4.3.3'), v)
+})
